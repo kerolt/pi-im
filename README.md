@@ -211,6 +211,9 @@ CLI 使用 Commander.js，包内提供 `pi-im` 命令：
 - `pi-im logs [--lines <n>]`：读取 journald 中当前单元的最近记录。
 - `pi-im send --bot <id> --chat <chatId> [--thread] [--tenant] [--text|--text-file] [--image] [--file]`：通过运行中的服务主动发送消息，支持文本、图片与文件附件。
 - `pi-im service install | status | uninstall`：生成、查询与移除用户服务。
+- `pi-im upgrade [--dry-run]`：读取当前版本后执行 `npm install --global pi-im@latest`，安装成功后读取实际版本，服务已安装时自动重启，未安装时跳过；`--dry-run` 只输出命令与重启计划，不安装不联网。升级不改数据库与配置，迁移在下次启动时自动完成。
+
+配置文件按 `schemaVersion` 迁移：低于当前版本时先在同一个 `im` 目录写 `config.json.bak-<ISO8601>` 备份（权限 `0600`），在配置锁内迁移并原子回写；高于当前版本直接报错；迁移失败时原文件不变、不保留本次备份。已是当前版本不备份，首次运行无文件时返回默认配置。`pi-im doctor` 会报告当前配置版本。
 
 所有命令支持 `--json`；错误写入标准错误并返回非零退出码。CLI 通过 `socketPath` 访问控制服务，不开放 TCP 端口。控制接口与应用服务分离，后续 Web 传输可以复用同一组方法。
 

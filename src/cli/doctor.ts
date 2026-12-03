@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { readCredentialsFile } from "../core/config/credentials.js";
-import { loadPiImConfig } from "../core/config/loader.js";
 import type { PiImPaths } from "../core/config/paths.js";
+import { loadPiImConfigMigrating } from "../core/config/store.js";
 import { loadPersonas } from "../core/persona/loader.js";
 import { PiRuntime } from "../core/runtime/runtime.js";
 import { StateStore } from "../core/state/store.js";
@@ -29,9 +29,10 @@ export interface DoctorCommandOptions {
 export async function runDoctor(paths: PiImPaths): Promise<DoctorReport> {
   const checks: DoctorCheck[] = [
     await runCheck("config", async () => {
-      const config = await loadPiImConfig(paths.configPath);
+      const { config, migration } = await loadPiImConfigMigrating(paths.configPath);
+      const migrated = migration === undefined ? "" : `，已从 v${migration.fromVersion} 迁移`;
 
-      return `${config.bots.length} 个 Bot`;
+      return `${config.bots.length} 个 Bot，配置版本 v${config.schemaVersion}${migrated}`;
     }),
     await runCheck("credentials", async () => {
       const file = await readCredentialsFile(paths.credentialsPath);
@@ -44,7 +45,7 @@ export async function runDoctor(paths: PiImPaths): Promise<DoctorReport> {
       return `${personas.size} 个人格`;
     }),
     await runCheck("persona-refs", async () => {
-      const config = await loadPiImConfig(paths.configPath);
+      const { config } = await loadPiImConfigMigrating(paths.configPath);
       const personas = await loadPersonas(paths.personasDir);
       const missing = config.bots
         .filter((bot) => !personas.has(bot.personaId))
@@ -57,7 +58,7 @@ export async function runDoctor(paths: PiImPaths): Promise<DoctorReport> {
       return "全部 Bot 的人格引用存在";
     }),
     await runCheck("credential-refs", async () => {
-      const config = await loadPiImConfig(paths.configPath);
+      const { config } = await loadPiImConfigMigrating(paths.configPath);
       const credentials = await readCredentialsFile(paths.credentialsPath);
       const missing = config.bots
         .filter((bot) => credentials.credentials[bot.credentialRef] === undefined)

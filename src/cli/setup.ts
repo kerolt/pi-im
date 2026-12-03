@@ -1,8 +1,8 @@
 import { join } from "node:path";
 import { ChannelManager } from "../core/channel/manager.js";
 import { loadCredentials } from "../core/config/credentials.js";
-import { loadPiImConfig } from "../core/config/loader.js";
 import { type PiImPaths, resolvePiImPaths } from "../core/config/paths.js";
+import { loadPiImConfigMigrating } from "../core/config/store.js";
 import type { ChannelAdapterFactory } from "../core/contracts/index.js";
 import {
   acquireRunLock,
@@ -60,7 +60,7 @@ export async function startAgentRuntime(options: AgentRuntimeOptions = {}): Prom
     control = new ControlServer({ socketPath: controlSocketPath(paths.imDir) });
     await control.start();
 
-    const config = await loadPiImConfig(paths.configPath);
+    const { config } = await loadPiImConfigMigrating(paths.configPath);
     const credentials = await loadCredentials(paths.credentialsPath);
     const personas = await loadPersonas(paths.personasDir);
     const runtime = await PiRuntime.create({ agentDir: paths.agentDir });

@@ -36,6 +36,7 @@ import {
   sessionUnbindCommand,
 } from "./commands/session.js";
 import { statusCommand } from "./commands/status.js";
+import { upgradeCommand } from "./commands/upgrade.js";
 import { doctorCommand } from "./doctor.js";
 import { type CliIo, systemIo } from "./io.js";
 
@@ -165,6 +166,20 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
       await logsCommand({
         ...systemdOptions(program, options, io),
         ...(lines === undefined ? {} : { lines }),
+      });
+    });
+
+  program
+    .command("upgrade")
+    .description("升级全局安装的 pi-im")
+    .option("--dry-run", "只输出将要执行的命令与重启计划")
+    .option("--json", "JSON 输出")
+    .action(async (options: CommonOptions & { dryRun?: boolean }) => {
+      await upgradeCommand({
+        paths: resolvePiImPaths(envFor(agentDir(program, options.agentDir))),
+        json: options.json ?? false,
+        dryRun: options.dryRun ?? false,
+        io,
       });
     });
 
