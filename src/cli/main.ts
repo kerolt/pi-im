@@ -12,6 +12,16 @@ import {
 } from "./commands/manage.js";
 import { personaListCommand, personaShowCommand } from "./commands/persona.js";
 import { runCommand } from "./commands/run.js";
+import {
+  logsCommand,
+  restartCommand,
+  type SystemdCommandOptions,
+  serviceInstallCommand,
+  serviceStatusCommand,
+  serviceUninstallCommand,
+  startCommand,
+  stopCommand,
+} from "./commands/service.js";
 import { sessionListCommand, sessionShowCommand } from "./commands/session.js";
 import { statusCommand } from "./commands/status.js";
 import { doctorCommand } from "./doctor.js";
@@ -93,6 +103,70 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
       });
 
       setExitCode(code);
+    });
+
+  program
+    .command("start")
+    .description("启动已安装的 systemd 用户服务")
+    .option("--json", "JSON 输出")
+    .action(async (options: CommonOptions) => {
+      await startCommand(systemdOptions(program, options, io));
+    });
+
+  program
+    .command("stop")
+    .description("停止 systemd 用户服务")
+    .option("--json", "JSON 输出")
+    .action(async (options: CommonOptions) => {
+      await stopCommand(systemdOptions(program, options, io));
+    });
+
+  program
+    .command("restart")
+    .description("重启 systemd 用户服务")
+    .option("--json", "JSON 输出")
+    .action(async (options: CommonOptions) => {
+      await restartCommand(systemdOptions(program, options, io));
+    });
+
+  program
+    .command("logs")
+    .description("查看 journald 中的最近日志")
+    .option("--lines <n>", "日志条数", "50")
+    .option("--json", "JSON 输出")
+    .action(async (options: CommonOptions & { lines?: string }) => {
+      const lines = parseLines(options.lines);
+
+      await logsCommand({
+        ...systemdOptions(program, options, io),
+        ...(lines === undefined ? {} : { lines }),
+      });
+    });
+
+  const service = program.command("service").description("systemd 用户服务管理");
+
+  service
+    .command("install")
+    .description("生成、启用并启动用户服务")
+    .option("--json", "JSON 输出")
+    .action(async (options: CommonOptions) => {
+      await serviceInstallCommand(systemdOptions(program, options, io));
+    });
+
+  service
+    .command("status")
+    .description("查看 systemd 服务状态")
+    .option("--json", "JSON 输出")
+    .action(async (options: CommonOptions) => {
+      await serviceStatusCommand(systemdOptions(program, options, io));
+    });
+
+  service
+    .command("uninstall")
+    .description("交互确认后停止并移除服务")
+    .option("--json", "JSON 输出")
+    .action(async (options: CommonOptions) => {
+      await serviceUninstallCommand(systemdOptions(program, options, io));
     });
 
   const bot = program.command("bot").description("机器人管理");
@@ -292,6 +366,32 @@ function envFor(agentDirValue: string | undefined): NodeJS.ProcessEnv {
 
 function currentSocketPath(agentDirValue: string | undefined): string {
   return controlSocketPath(resolvePiImPaths(envFor(agentDirValue)).imDir);
+}
+
+function systemdOptions(
+  program: Command,
+  options: CommonOptions,
+  io: CliIo,
+): SystemdCommandOptions {
+  return {
+    paths: resolvePiImPaths(envFor(agentDir(program, options.agentDir))),
+    json: options.json ?? false,
+    io,
+  };
+}
+
+function parseLines(value: string | undefined): number | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+
+  const parsed = Number(value);
+
+  if (!Number.isInteger(parsed) || parsed < 1) {
+    throw new Error(`--lines 必须是正整数：${value}`);
+  }
+
+  return parsed;
 }
 
 function requireOption(value: string | undefined, name: string): string {

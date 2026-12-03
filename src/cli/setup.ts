@@ -4,7 +4,12 @@ import { loadCredentials } from "../core/config/credentials.js";
 import { loadPiImConfig } from "../core/config/loader.js";
 import { type PiImPaths, resolvePiImPaths } from "../core/config/paths.js";
 import type { ChannelAdapterFactory } from "../core/contracts/index.js";
-import { ControlServer, controlSocketPath } from "../core/control/index.js";
+import {
+  acquireRunLock,
+  ControlServer,
+  controlSocketPath,
+  type RunLock,
+} from "../core/control/index.js";
 import { ControlService } from "../core/control/service.js";
 import { DeliveryService } from "../core/delivery/service.js";
 import { Gateway } from "../core/gateway/gateway.js";
@@ -45,8 +50,16 @@ export async function startAgentRuntime(options: AgentRuntimeOptions = {}): Prom
   let channelManager: ChannelManager | undefined;
   let delivery: DeliveryService | undefined;
   let control: ControlServer | undefined;
+  let lock: RunLock | undefined;
 
   try {
+    // 进程锁保护陈旧端点清理与绑定，并覆盖整个运行期。
+    lock = await acquireRunLock(paths.imDir);
+
+    // 先占住控制端点。第二个 run 必须在恢复队列或连接渠道前失败。
+    control = new ControlServer({ socketPath: controlSocketPath(paths.imDir) });
+    await control.start();
+
     const config = await loadPiImConfig(paths.configPath);
     const credentials = await loadCredentials(paths.credentialsPath);
     const personas = await loadPersonas(paths.personasDir);
@@ -91,13 +104,9 @@ export async function startAgentRuntime(options: AgentRuntimeOptions = {}): Prom
       channelManager,
       startedAt,
     });
-    control = new ControlServer({
-      socketPath: controlSocketPath(paths.imDir),
-      service,
-    });
-    await control.start();
+    control.attach(service);
   } catch (error) {
-    await stopResources(control, delivery, channelManager, gateway, state);
+    await stopResources(control, delivery, channelManager, gateway, state, lock);
     throw error;
   }
 
@@ -106,6 +115,7 @@ export async function startAgentRuntime(options: AgentRuntimeOptions = {}): Prom
   const readyManager = requireDefined(channelManager, "渠道管理器未初始化");
   const readyDelivery = requireDefined(delivery, "投递服务未初始化");
   const readyControl = requireDefined(control, "控制服务未初始化");
+  const readyLock = requireDefined(lock, "进程锁未获取");
 
   let stopped = false;
 
@@ -123,7 +133,14 @@ export async function startAgentRuntime(options: AgentRuntimeOptions = {}): Prom
       }
 
       stopped = true;
-      await stopResources(readyControl, readyDelivery, readyManager, readyGateway, readyState);
+      await stopResources(
+        readyControl,
+        readyDelivery,
+        readyManager,
+        readyGateway,
+        readyState,
+        readyLock,
+      );
     },
   };
 }
@@ -142,19 +159,22 @@ async function stopResources(
   channelManager: ChannelManager | undefined,
   gateway: Gateway | undefined,
   state: StateStore | undefined,
+  lock: RunLock | undefined,
 ): Promise<void> {
   let failure: unknown;
   const record = (error: unknown): void => {
     failure ??= error;
   };
 
+  // 停止顺序：先停止控制服务响应但保留 Socket 占用，
+  // 避免重叠启动在旧进程释放前拿到独占权并改写运行任务。
   try {
-    await control?.stop();
+    control?.markUnavailable();
   } catch (error) {
     record(error);
   }
 
-  // 先关闭入站与新任务领取，等待正在执行的任务结束。
+  // 关闭入站与新任务领取，等待正在执行的任务结束。
   try {
     await gateway?.pause();
   } catch (error) {
@@ -181,6 +201,20 @@ async function stopResources(
   }
 
   state?.close();
+
+  // 状态库关闭后才释放 Socket，重叠启动在整个停止过程中都会失败。
+  try {
+    await control?.stop();
+  } catch (error) {
+    record(error);
+  }
+
+  // 锁最后释放，覆盖整个停止过程。
+  try {
+    await lock?.release();
+  } catch (error) {
+    record(error);
+  }
 
   if (failure !== undefined) {
     throw failure;

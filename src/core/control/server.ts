@@ -1,4 +1,4 @@
-import { chmod, mkdir, rm, stat } from "node:fs/promises";
+import { chmod, lstat, mkdir, rm } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { connect } from "node:net";
 import { dirname } from "node:path";
@@ -28,14 +28,19 @@ const parseResolveBody = createParser(ResolveUnknownBodySchema, "resolve 请求"
 
 export interface ControlServerOptions {
   socketPath: string;
-  service: ControlService;
+  /** 可选。未提供时可先占住 Socket，稍后调用 `attach()`。 */
+  service?: ControlService;
 }
 
-/** HTTP/JSON over Unix Socket 控制服务。Socket 权限固定为 0600。 */
+/**
+ * HTTP/JSON over Unix Socket 控制服务。Socket 权限固定为 0600。
+ * 启动时先占住端点，用来在修改状态前拿到同一 agent directory 的独占权。
+ */
 export class ControlServer {
   readonly socketPath: string;
-  readonly #service: ControlService;
+  #service: ControlService | undefined;
   #server: Server | undefined;
+  #unavailable = false;
 
   constructor(options: ControlServerOptions) {
     this.socketPath = options.socketPath;
@@ -44,6 +49,24 @@ export class ControlServer {
 
   get isListening(): boolean {
     return this.#server !== undefined;
+  }
+
+  /** 绑定控制服务实例。只能设置一次。 */
+  attach(service: ControlService): void {
+    if (this.#service !== undefined) {
+      throw new ControlError(409, "控制服务已经绑定");
+    }
+
+    this.#service = service;
+  }
+
+  /**
+   * 立即停止服务响应但保留 Socket 占用，用于停止流程的早期阶段。
+   * 之后的请求返回 503，重叠启动仍会在绑定阶段失败。
+   */
+  markUnavailable(): void {
+    this.#service = undefined;
+    this.#unavailable = true;
   }
 
   async start(): Promise<void> {
@@ -84,8 +107,9 @@ export class ControlServer {
     }
 
     this.#server = undefined;
+    // Node.js 在关闭 Unix Socket 服务器时会移除自己创建的路径。
+    // 不做无条件 rm，避免误删其他实例刚建立的新端点。
     await closeServer(server);
-    await rm(this.socketPath, { force: true });
   }
 
   async #handle(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -112,35 +136,40 @@ export class ControlServer {
   }
 
   async #dispatch(method: string, path: string, request: IncomingMessage): Promise<unknown> {
+    const service = this.#service;
+
+    if (service === undefined) {
+      throw new ControlError(503, this.#unavailable ? "控制服务已停止接收" : "控制服务正在启动");
+    }
     if (method === "GET") {
       if (path === "/v1/status") {
-        return this.#service.status();
+        return service.status();
       }
 
       if (path === "/v1/bots") {
-        return this.#service.listBots();
+        return service.listBots();
       }
 
       if (path === "/v1/personas") {
-        return this.#service.listPersonas();
+        return service.listPersonas();
       }
 
       if (path === "/v1/sessions") {
-        return this.#service.listSessions();
+        return service.listSessions();
       }
 
       if (path === "/v1/turns/unknown") {
-        return this.#service.listUnknownTurns();
+        return service.listUnknownTurns();
       }
 
       const botId = matchPath(path, /^\/v1\/bots\/([^/]+)$/);
       if (botId !== undefined) {
-        return this.#service.getBot(botId);
+        return service.getBot(botId);
       }
 
       const personaId = matchPath(path, /^\/v1\/personas\/([^/]+)$/);
       if (personaId !== undefined) {
-        return this.#service.getPersona(personaId);
+        return service.getPersona(personaId);
       }
     }
 
@@ -151,7 +180,7 @@ export class ControlServer {
         const raw = await readBody(request);
         const body = parseResolveBody(parseBodyValue(raw));
 
-        return this.#service.resolveUnknown(turnId, resolveActionOf(body));
+        return service.resolveUnknown(turnId, resolveActionOf(body));
       }
     }
 
@@ -227,11 +256,13 @@ function writeJson(response: ServerResponse, status: number, body: unknown): voi
 
 /**
  * 清理陈旧 Socket。只有文件不存在时视为无需清理，
- * 其他 stat 错误直接抛出。
+ * 其他 lstat 错误直接抛出。
  */
 export async function removeStaleSocket(socketPath: string): Promise<void> {
+  let stats: Awaited<ReturnType<typeof lstat>>;
+
   try {
-    await stat(socketPath);
+    stats = await lstat(socketPath);
   } catch (error) {
     if (isMissingPath(error)) {
       return;
@@ -240,23 +271,45 @@ export async function removeStaleSocket(socketPath: string): Promise<void> {
     throw error;
   }
 
-  const reachable = await new Promise<boolean>((resolve) => {
-    const socket = connect(socketPath);
-    socket.once("connect", () => {
-      socket.destroy();
-      resolve(true);
-    });
-    socket.once("error", () => {
-      socket.destroy();
-      resolve(false);
-    });
-  });
+  // 符号链接保留原文件与其目标；只处理确认为 Socket 的路径。
+  if (stats.isSymbolicLink()) {
+    throw new ControlError(409, `控制接口路径是符号链接，保留现有文件：${socketPath}`);
+  }
 
-  if (reachable) {
+  if (!stats.isSocket()) {
+    throw new ControlError(409, `控制接口路径已存在但不是 Socket：${socketPath}`);
+  }
+
+  const probe = await probeSocket(socketPath);
+
+  if (probe === "connected") {
     throw new ControlError(409, `控制接口已被占用：${socketPath}`);
   }
 
+  if (probe !== "refused") {
+    throw new ControlError(409, `无法确认控制接口已停止，保留现有路径：${socketPath}（${probe}）`);
+  }
+
   await rm(socketPath, { force: true });
+}
+
+type SocketProbe = "connected" | "refused" | string;
+
+/** 探测 Socket 是否仍在监听。只有连接被拒绝才视为陈旧端点。 */
+function probeSocket(socketPath: string): Promise<SocketProbe> {
+  return new Promise<SocketProbe>((resolve) => {
+    const socket = connect(socketPath);
+
+    socket.once("connect", () => {
+      socket.destroy();
+      resolve("connected");
+    });
+
+    socket.once("error", (error: NodeJS.ErrnoException) => {
+      socket.destroy();
+      resolve(error.code === "ECONNREFUSED" ? "refused" : (error.code ?? "unknown"));
+    });
+  });
 }
 
 async function closeServer(server: Server): Promise<void> {

@@ -205,8 +205,25 @@ CLI 使用 Commander.js，包内提供 `pi-im` 命令：
 - `pi-im bot list | show <id>`。
 - `pi-im persona list | show <id>`。
 - `pi-im session list | show <id>`。
+- `pi-im start | stop | restart`：操作已安装的 systemd 用户服务。
+- `pi-im logs [--lines <n>]`：读取 journald 中当前单元的最近记录。
+- `pi-im service install | status | uninstall`：生成、查询与移除用户服务。
 
 所有命令支持 `--json`；错误写入标准错误并返回非零退出码。CLI 通过 `socketPath` 访问控制服务，不开放 TCP 端口。控制接口与应用服务分离，后续 Web 传输可以复用同一组方法。
+
+### systemd 用户服务
+
+`pi-im service install` 在 `<XDG_CONFIG_HOME>/systemd/user/pi-im.service`（默认 `~/.config/systemd/user/`）生成单元：`WorkingDirectory` 为当前用户主目录，`PI_CODING_AGENT_DIR` 指向实际选中的 agent directory，`ExecStart` 使用解析后的 Node.js 与 CLI 入口绝对路径，并带上 `Restart=on-failure`、`RestartSec=5`、`NoNewPrivileges=true` 与 `WantedBy=default.target`。写单元后依次执行 `systemctl --user daemon-reload`、`enable`、`start`。
+
+单元带 `# X-PiIm-Managed=pi-im` 注释归属标记。安装前读取管理器实际选中的 `FragmentPath`：已有同名但来自其他路径的单元、或目标文件缺少归属标记时直接拒绝；只有带标记的单元允许覆盖。符号链接一律拒绝，避免通过链接读取或改写外部文件。安装与卸载都不改变 linger，也不自动提权。
+
+`service status` 解析 `systemctl --user show` 的稳定字段，报告管理器实际加载的单元路径与归属判定，并区分 `not_installed`、`running`、`stopped`、`activating`、`deactivating` 与 `failed`。`start`、`stop`、`restart` 只操作已加载、且 `FragmentPath` 指向带归属标记的普通文件的当前单元，未安装时直接报错。`logs` 通过 `journalctl --user -u pi-im.service` 读取最近记录，文本与 JSON 都来自 journald，`journalctl` 非零退出码作为错误报告。
+
+`service uninstall` 只允许交互运行；非交互会在任何副作用之前退出。确认交互后先停止、禁用并删除单元，再询问是否删除选中服务所属的 `im` 数据目录，默认保留；确认提示写入标准错误，标准输出只保留命令结果，不回显回答。删除前校验单元声明的 agent directory 与当前选择一致，确认后删除整个 `im` 目录（包括 pi-im 的会话与凭据）；共享 Pi 的配置、凭据与会话都在该目录之外，不受影响。
+
+### 单实例运行
+
+`pi-im run` 在读取配置与数据库之前先用 `proper-lockfile` 取得同一 agent directory 的进程锁，再占住控制 Socket；第二个进程会在恢复队列与连接渠道之前失败，异常退出后锁可回收。停止时先把控制服务置为不可用，保持 Socket 占用，等活跃任务、投递、渠道与状态库全部关闭后才释放 Socket 与进程锁，停止过程中的重叠启动同样会失败。清理陈旧端点时用 `lstat` 判断：符号链接、普通文件与不动错误一律保留，只有确认为 Socket 且连接返回 `ECONNREFUSED` 才删除；Socket 路径由 Node.js 在关闭服务器时自行移除，不做无条件删除。
 
 ### Bot 与人格管理
 

@@ -14,6 +14,8 @@ export interface CliFixture {
 
 export interface CliFixtureOptions {
   credentialsMode?: number;
+  /** 输入处理延迟，用于制造可观察的执行中任务。 */
+  delayMs?: number;
 }
 
 /** 在临时目录写入真实 config.json、credentials.json 与人格文件。 */
@@ -102,6 +104,7 @@ export default function (pi: ExtensionAPI) {
       ${JSON.stringify(evidencePath)},
       JSON.stringify({ text: event.text, images: event.images ?? [] }) + "\\n",
     );
+    await new Promise((resolve) => setTimeout(resolve, ${options.delayMs ?? 0}));
     return { action: "handled" };
   });
 }

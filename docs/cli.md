@@ -22,6 +22,16 @@
 
 服务在用户登录后自动启动，不启用 linger。`service uninstall` 只支持交互式运行，并在删除数据前要求确认。非交互环境直接失败。
 
+### 单元生成与归属
+
+`service install` 将单元写入用户配置目录（`$XDG_CONFIG_HOME/systemd/user`，默认 `~/.config/systemd/user`）的 `pi-im.service`。单元内容包括当前用户主目录、实际选中的 agent directory、解析后的 Node.js 与 CLI 入口绝对路径、`Restart=on-failure`、`RestartSec=5`、`NoNewPrivileges=true` 与 `WantedBy=default.target`；路径按 systemd 路径转义（空格、`%`），命令与 Environment 按各自规则转义，含控制字符的值直接拒绝。写完后依次执行 `daemon-reload`、`enable`、`start`。
+
+单元带注释形式的归属标记 `# X-PiIm-Managed=pi-im`。安装前读取管理器实际选中的 `FragmentPath`：目标文件缺少标记、或同名单元已从其他路径加载时拒绝覆盖；符号链接一律拒绝。`start`、`stop`、`restart` 与 `uninstall` 只操作 `FragmentPath` 指向的、带标记的普通单元文件。安装与卸载都不修改 linger，也不自动提权。
+
+`service status` 解析 `systemctl --user show` 的稳定字段，报告管理器实际使用的单元路径与归属判定，输出 `not_installed`、`running`、`stopped`、`activating`、`deactivating` 或 `failed`。`logs` 通过 `journalctl --user` 读取当前单元最近记录，`--lines` 控制数量；`journalctl` 非零退出码作为错误报告。
+
+`service uninstall` 非交互时在任何副作用前退出；交互模式先停止、禁用并删除单元，再询问是否删除选中服务所属的 `im` 数据目录，默认保留。确认提示写标准错误，JSON 结果只写标准输出。删除前校验单元声明的 agent directory 与当前选择一致，确认后删除整个 `im` 目录（包括 pi-im 的会话与凭据），不会影响目录之外的共享 Pi 配置。
+
 ## Bot
 
 | 命令 | 作用 |
