@@ -7,9 +7,10 @@ import { ContractError, createParser } from "../contracts/validation.js";
 import { StateError } from "../state/errors.js";
 import type { TurnResolutionAction } from "../state/types.js";
 import { ControlError } from "./errors.js";
+import { parseSendBody } from "./send.js";
 import type { ControlService } from "./service.js";
 
-const MAX_BODY_BYTES = 64 * 1024;
+const MAX_BODY_BYTES = 256 * 1024;
 
 export const ResolveUnknownBodySchema = Type.Union([
   Type.Object(
@@ -174,6 +175,13 @@ export class ControlServer {
     }
 
     if (method === "POST") {
+      if (path === "/v1/send") {
+        const raw = await readBody(request);
+        const body = parseSendBody(parseBodyValue(raw));
+
+        return service.send(body);
+      }
+
       const turnId = matchPath(path, /^\/v1\/turns\/unknown\/([^/]+)\/resolve$/);
 
       if (turnId !== undefined) {

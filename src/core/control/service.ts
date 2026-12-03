@@ -1,12 +1,21 @@
 import type { ChannelManager } from "../channel/manager.js";
 import type { ResolvedCredentials } from "../config/credentials.js";
 import type { PiImConfig } from "../config/schema.js";
+import { assertOutboundSupported } from "../contracts/channel.js";
+import type { DeliveryReceipt } from "../contracts/delivery.js";
 import type { Bot } from "../domain/bot.js";
 import type { PersonaPreset } from "../domain/persona.js";
 import type { Gateway } from "../gateway/gateway.js";
 import type { StateStore } from "../state/store.js";
 import { TURN_STATES, type TurnResolutionAction, type TurnState } from "../state/types.js";
 import { ControlError } from "./errors.js";
+import {
+  assertAttachmentsReadable,
+  buildSendMessage,
+  resolveSendTarget,
+  type SendBody,
+  type SendResponse,
+} from "./send.js";
 import type {
   BotDetail,
   BotSummary,
@@ -152,6 +161,51 @@ export class ControlService {
     return { id: resolved.id, state: resolved.state, targetKey: resolved.targetKey };
   }
 
+  /**
+   * 主动投递：使用运行中进程的真实渠道适配器发送，
+   * 不创建 Turn，也不写投递回执。
+   */
+  async send(request: SendBody): Promise<SendResponse> {
+    const bot = this.#config.bots.find((candidate) => candidate.id === request.botId);
+
+    if (bot === undefined) {
+      throw new ControlError(404, `Bot 不存在：${request.botId}`);
+    }
+
+    if (!bot.enabled) {
+      throw new ControlError(409, `Bot 已停用：${bot.id}，请先启用后再发送`);
+    }
+
+    const adapter = this.#channelManager?.adapterFor(bot.id);
+
+    if (adapter === undefined) {
+      throw new ControlError(409, `Bot ${bot.id} 的渠道未连接，请先启动服务`);
+    }
+
+    const target = resolveSendTarget({
+      config: this.#config,
+      bindings: this.#state.bindings.list(),
+      request,
+    });
+
+    await assertAttachmentsReadable(request.attachments ?? []);
+
+    const message = buildSendMessage({ request, target, capabilities: adapter.capabilities });
+    assertOutboundSupported(message, adapter.capabilities);
+
+    const receipt = await adapter.send(message);
+
+    if (receipt.status !== "delivered") {
+      throw new ControlError(502, receiptMessage(receipt));
+    }
+
+    if (receipt.platformMessageId === undefined) {
+      throw new ControlError(502, "渠道未返回消息 ID");
+    }
+
+    return { messageId: receipt.platformMessageId, target };
+  }
+
   #channels(): ChannelStatus[] {
     return this.#channelManager?.statuses() ?? [];
   }
@@ -168,4 +222,11 @@ function botSummary(bot: Bot, credentials: ResolvedCredentials): BotSummary {
     hasCredential: credentials[bot.credentialRef] !== undefined,
     ...(bot.model === undefined ? {} : { model: bot.model }),
   };
+}
+
+function receiptMessage(receipt: DeliveryReceipt): string {
+  const detail = receipt.status === "delivered" ? undefined : receipt.error?.message;
+  const prefix = receipt.status === "unknown" ? "投递结果未知" : "投递失败";
+
+  return detail === undefined ? prefix : `${prefix}：${detail}`;
 }

@@ -207,6 +207,7 @@ CLI 使用 Commander.js，包内提供 `pi-im` 命令：
 - `pi-im session list | show <id>`。
 - `pi-im start | stop | restart`：操作已安装的 systemd 用户服务。
 - `pi-im logs [--lines <n>]`：读取 journald 中当前单元的最近记录。
+- `pi-im send --bot <id> --chat <chatId> [--thread] [--tenant] [--text|--text-file] [--image] [--file]`：通过运行中的服务主动发送消息，支持文本、图片与文件附件。
 - `pi-im service install | status | uninstall`：生成、查询与移除用户服务。
 
 所有命令支持 `--json`；错误写入标准错误并返回非零退出码。CLI 通过 `socketPath` 访问控制服务，不开放 TCP 端口。控制接口与应用服务分离，后续 Web 传输可以复用同一组方法。

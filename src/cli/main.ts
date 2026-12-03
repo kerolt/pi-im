@@ -12,6 +12,7 @@ import {
 } from "./commands/manage.js";
 import { personaListCommand, personaShowCommand } from "./commands/persona.js";
 import { runCommand } from "./commands/run.js";
+import { sendCommand } from "./commands/send.js";
 import {
   logsCommand,
   restartCommand,
@@ -168,6 +169,47 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
     .action(async (options: CommonOptions) => {
       await serviceUninstallCommand(systemdOptions(program, options, io));
     });
+
+  program
+    .command("send")
+    .description("通过运行中的服务主动发送消息")
+    .requiredOption("--bot <id>", "Bot ID")
+    .requiredOption("--chat <chatId>", "聊天 ID")
+    .option("--thread <threadId>", "话题 ID")
+    .option("--tenant <tenantOrDomain>", "租户或域名")
+    .option("--text <text>", "文本内容")
+    .option("--text-file <path>", "从文件读取文本")
+    .option("--image <path>", "图片附件，可重复", collect, [])
+    .option("--file <path>", "文件附件，可重复", collect, [])
+    .option("--json", "JSON 输出")
+    .action(
+      async (
+        options: CommonOptions & {
+          bot: string;
+          chat: string;
+          thread?: string;
+          tenant?: string;
+          text?: string;
+          textFile?: string;
+          image: string[];
+          file: string[];
+        },
+      ) => {
+        await sendCommand({
+          socketPath: currentSocketPath(agentDir(program, options.agentDir)),
+          bot: options.bot,
+          chat: options.chat,
+          ...(options.thread === undefined ? {} : { thread: options.thread }),
+          ...(options.tenant === undefined ? {} : { tenant: options.tenant }),
+          ...(options.text === undefined ? {} : { text: options.text }),
+          ...(options.textFile === undefined ? {} : { textFile: options.textFile }),
+          images: options.image,
+          files: options.file,
+          json: options.json ?? false,
+          io,
+        });
+      },
+    );
 
   const bot = program.command("bot").description("机器人管理");
 
@@ -400,4 +442,8 @@ function requireOption(value: string | undefined, name: string): string {
   }
 
   return value;
+}
+
+function collect(value: string, previous: string[]): string[] {
+  return [...previous, value];
 }

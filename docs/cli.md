@@ -116,6 +116,14 @@ Bot 与 PersonaPreset 的写命令使用文件输入：
 
 | 命令 | 作用 |
 |---|---|
-| `pi-im send` | 向指定聊天主动发送消息 |
+| `pi-im send` | 通过运行中的服务向指定聊天主动发送消息 |
 
-目标由 Bot 和稳定聊天标识组成。话题和线程使用对应的目标字段。
+参数：`--bot <id>` 与 `--chat <chatId>` 必填；`--thread <threadId>`、`--tenant <tenantOrDomain>` 可选；`--text <text>` 与 `--text-file <path>` 二选一，也可以都不给而只发附件；`--image <path>` 与 `--file <path>` 可重复；`--json` 输出 `messageId` 与目标字段。
+
+命令只通过控制服务的 `POST /v1/send` 执行，不读磁盘配置，也不在 CLI 进程里创建渠道连接；控制服务未运行时直接报错并提示先启动服务。同时给出 `--text` 与 `--text-file`、没有任何内容、附件超过 10 个都在 CLI 侧直接拒绝，不发请求。
+
+接口请求体：`botId`、`chatId` 必填，`threadId`、`tenantOrDomain` 可选，`text` 上限 30000 字符，`attachments` 最多 10 个且 `path` 必须是绝对路径；`text` 与 `attachments` 至少提供一个。响应为 `{ messageId, target }`。
+
+`tenantOrDomain` 缺省时从会话绑定推导：按 `botId`、`chatId` 与可选 `threadId` 查找绑定，只接受唯一的取值，找不到或存在多个取值时要求显式传入；绑定渠道与 Bot 渠道不一致时直接拒绝。
+
+失败分类：Bot 不存在为 404；Bot 停用或渠道未连接为 409；请求体不合法、绑定推导失败、附件不可读、渠道能力不支持话题/图片/文件为 400；渠道返回失败或结果未知为 502。主动投递不创建 Turn，也不写投递回执。
