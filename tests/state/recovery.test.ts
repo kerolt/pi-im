@@ -52,6 +52,7 @@ describe('启动恢复', () => {
   it('恢复不影响已结束的任务', () => {
     store.inboundEvents.insert(inboundEvent())
     store.turns.enqueue(turnInput())
+    store.turns.claimNext(targetKey)
     store.turns.updateState('turn_01', 'succeeded')
 
     expect(store.recoverAfterRestart()).toEqual({ markedUnknown: 0, queuedTurns: 0 })

@@ -101,7 +101,7 @@ Frontmatter 保存 `id`、`name` 和可选的 `description`，正文是人格系
 
 状态库位于 `<agentDir>/im/state.db`，使用 Node.js 内置 `node:sqlite`，不引入额外 SQLite 依赖。JSON 配置与 Markdown 人格是权威来源，数据库只保存运行状态与人格快照。
 
-连接使用 `WAL` 日志模式、外键约束和 `busy_timeout`（默认 5000 毫秒）。迁移记录在 `schema_migrations`，每个版本在独立事务中执行，重复打开不会重复应用。
+连接使用 `WAL` 日志模式、外键约束和 `busy_timeout`（默认 5000 毫秒）。迁移记录在 `schema_migrations`，每个版本在独立事务中执行，重复打开不会重复应用。迁移 2 为 `turns` 建立部分唯一索引，保证每个 `target_key` 最多只有一条 `running` 记录。
 
 | 表 | 内容 |
 |---|---|
@@ -109,7 +109,7 @@ Frontmatter 保存 `id`、`name` 和可选的 `description`，正文是人格系
 | `inbound_events` | 以 `(bot_id, event_id)` 为主键的入站去重记录 |
 | `turns` | 任务目标键、事件、状态、时间与错误 |
 
-任务状态为 `queued`、`running`、`succeeded`、`failed`、`unknown`、`cancelled`。`StateStore` 提供三个仓储：
+任务状态为 `queued`、`running`、`succeeded`、`failed`、`unknown`、`cancelled`。状态转换受限：`queued` 只能进入 `cancelled` 或 `failed`，`running` 只能进入 `succeeded`、`failed`、`unknown` 或 `cancelled`，终态不可再变更。`running` 只能由 `claimNext` 产生；同一目标键已有 `running` 时，`claimNext` 返回 `undefined`，保证会话串行执行。`StateStore` 提供三个仓储：
 
 - `bindings`：`upsert`、`findByTargetKey`、`require`、`list`、`delete`
 - `inboundEvents`：`insert` 返回是否为首次接受，`has` 查询是否已接受

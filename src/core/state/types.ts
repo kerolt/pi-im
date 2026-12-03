@@ -1,3 +1,5 @@
+import { StateError } from './errors.js'
+
 /** Turn 的生命周期状态。`unknown` 表示执行结果无法确认，禁止自动重发。 */
 export const TURN_STATES = [
   'queued',
@@ -10,29 +12,31 @@ export const TURN_STATES = [
 
 export type TurnState = (typeof TURN_STATES)[number]
 
-/** 可以从 `queued` 进入的状态。 */
-export type TurnTransitionState = Exclude<TurnState, 'queued'>
+/** `updateState` 允许写入的终态。`running` 只能由 `claimNext` 产生。 */
+export type TurnFinalState = Exclude<TurnState, 'queued' | 'running'>
 
-const TRANSITION_STATES: readonly TurnTransitionState[] = [
-  'running',
-  'succeeded',
-  'failed',
-  'unknown',
-  'cancelled',
-]
-
-const TERMINAL_STATES: readonly TurnState[] = ['succeeded', 'failed', 'unknown', 'cancelled']
+/**
+ * 严格状态转换表。`queued` 只能被取消或直接失败，
+ * `running` 只能进入终态，终态不可再变更。
+ */
+const TURN_TRANSITIONS: Record<TurnState, readonly TurnState[]> = {
+  queued: ['cancelled', 'failed'],
+  running: ['succeeded', 'failed', 'unknown', 'cancelled'],
+  succeeded: [],
+  failed: [],
+  unknown: [],
+  cancelled: [],
+}
 
 export function isTurnState(value: string): value is TurnState {
   return (TURN_STATES as readonly string[]).includes(value)
 }
 
-export function isTransitionState(value: string): value is TurnTransitionState {
-  return (TRANSITION_STATES as readonly string[]).includes(value)
-}
-
-export function isTerminalState(state: TurnState): boolean {
-  return TERMINAL_STATES.includes(state)
+/** 校验一次状态变更是否合法，非法变更直接抛出 StateError。 */
+export function assertTurnTransition(from: TurnState, to: TurnState): void {
+  if (!TURN_TRANSITIONS[from].includes(to)) {
+    throw new StateError(`Turn 不能从 ${from} 变更为 ${to}`)
+  }
 }
 
 /** 会话绑定：某个投递目标当前使用的 Pi Session 与创建时的人格快照。 */

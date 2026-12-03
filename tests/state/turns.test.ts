@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { StateStore } from '../../src/core/state/store.js'
+import type { TurnFinalState } from '../../src/core/state/types.js'
 import { inboundEvent, targetKey, turnInput } from './fixtures.js'
 import { createTempDatabase, removeTempDatabase, type TempDatabase } from './temp.js'
 
@@ -51,11 +52,29 @@ describe('TurnRepository 入队与领取', () => {
     expect(store.turns.claimNext('other-target')).toBeUndefined()
   })
 
-  it('不会重复领取正在运行的任务', () => {
+  it('已有运行中任务时拒绝领取下一个', () => {
+    store.inboundEvents.insert(inboundEvent({ eventId: 'evt_02' }))
+    store.turns.enqueue(turnInput({ createdAt: '2026-12-03T08:30:01.000Z' }))
+    store.turns.enqueue(
+      turnInput({ id: 'turn_02', eventId: 'evt_02', createdAt: '2026-12-03T08:30:05.000Z' }),
+    )
+
+    expect(store.turns.claimNext(targetKey)?.id).toBe('turn_01')
+    expect(store.turns.claimNext(targetKey)).toBeUndefined()
+    expect(store.turns.find('turn_02')?.state).toBe('queued')
+  })
+
+  it('数据库约束拒绝同一目标键的第二条 running', () => {
+    store.inboundEvents.insert(inboundEvent({ eventId: 'evt_02' }))
     store.turns.enqueue(turnInput())
+    store.turns.enqueue(turnInput({ id: 'turn_02', eventId: 'evt_02' }))
     store.turns.claimNext(targetKey)
 
-    expect(store.turns.claimNext(targetKey)).toBeUndefined()
+    const raw = new DatabaseSync(temp.path)
+    expect(() =>
+      raw.prepare("UPDATE turns SET state = 'running' WHERE id = 'turn_02'").run(),
+    ).toThrow(/UNIQUE/)
+    raw.close()
   })
 
   it('不同目标键的任务互不影响', () => {
@@ -107,6 +126,37 @@ describe('TurnRepository 状态更新', () => {
     store.turns.enqueue(turnInput())
 
     expect(store.turns.updateState('turn_01', 'cancelled').finishedAt).toBeDefined()
+  })
+
+  it('排队中的任务不能直接标记为成功', () => {
+    store.turns.enqueue(turnInput())
+
+    expect(() => store.turns.updateState('turn_01', 'succeeded')).toThrow(
+      'Turn 不能从 queued 变更为 succeeded',
+    )
+  })
+
+  it('终态不可再变更', () => {
+    store.turns.enqueue(turnInput())
+    store.turns.claimNext(targetKey)
+    store.turns.updateState('turn_01', 'succeeded')
+
+    expect(() => store.turns.updateState('turn_01', 'failed')).toThrow(
+      'Turn 不能从 succeeded 变更为 failed',
+    )
+    expect(() => store.turns.updateState('turn_01', 'cancelled')).toThrow(
+      'Turn 不能从 succeeded 变更为 cancelled',
+    )
+  })
+
+  it('updateState 不能产生 running 状态', () => {
+    store.turns.enqueue(turnInput())
+    // 故意绕过类型检查，验证运行时转换表也拒绝 running。
+    const running = 'running' as unknown as TurnFinalState
+
+    expect(() => store.turns.updateState('turn_01', running)).toThrow(
+      'Turn 不能从 queued 变更为 running',
+    )
   })
 
   it('更新不存在的任务直接报错', () => {

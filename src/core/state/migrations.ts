@@ -81,6 +81,17 @@ export const MIGRATIONS: readonly Migration[] = [
       `,
     ],
   },
+  {
+    version: 2,
+    name: 'single_running_turn',
+    statements: [
+      `
+        CREATE UNIQUE INDEX turns_one_running_per_target
+          ON turns (target_key)
+          WHERE state = 'running'
+      `,
+    ],
+  },
 ]
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS.reduce(

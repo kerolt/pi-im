@@ -3,12 +3,11 @@ import { StateError } from './errors.js'
 import { type Row, toTurn } from './rows.js'
 import { nowIso } from './time.js'
 import {
+  assertTurnTransition,
   type EnqueueTurnInput,
-  isTerminalState,
-  isTransitionState,
   type Turn,
+  type TurnFinalState,
   type TurnState,
-  type TurnTransitionState,
   type TurnUpdateOptions,
 } from './types.js'
 
@@ -42,38 +41,51 @@ export class TurnRepository {
 
   /**
    * 领取目标键最旧的排队任务并标记为运行中。
-   * 没有可领取任务时返回 `undefined`。
+   * 同一目标键已有运行中任务时返回 `undefined`，保证会话串行执行。
    */
   claimNext(targetKey: string): Turn | undefined {
     let claimedId: string | undefined
 
     this.#db.exec('BEGIN IMMEDIATE')
     try {
-      const row = this.#db
+      const running = this.#db
         .prepare(
-          `
-            SELECT ${COLUMNS} FROM turns
-            WHERE target_key = ? AND state = 'queued'
-            ORDER BY created_at, id
-            LIMIT 1
-          `,
+          `SELECT 1 AS running FROM turns WHERE target_key = ? AND state = 'running' LIMIT 1`,
         )
         .get(targetKey)
 
-      if (row !== undefined) {
-        const turn = toTurn(row)
-        const now = nowIso()
-
-        this.#db
+      if (running === undefined) {
+        const row = this.#db
           .prepare(
             `
-              UPDATE turns
-              SET state = 'running', started_at = ?, finished_at = NULL, error = NULL, updated_at = ?
-              WHERE id = ?
+              SELECT ${COLUMNS} FROM turns
+              WHERE target_key = ? AND state = 'queued'
+              ORDER BY created_at, id
+              LIMIT 1
             `,
           )
-          .run(now, now, turn.id)
-        claimedId = turn.id
+          .get(targetKey)
+
+        if (row !== undefined) {
+          const turn = toTurn(row)
+          const now = nowIso()
+
+          const result = this.#db
+            .prepare(
+              `
+                UPDATE turns
+                SET state = 'running', started_at = ?, finished_at = NULL, error = NULL, updated_at = ?
+                WHERE id = ? AND state = 'queued'
+              `,
+            )
+            .run(now, now, turn.id)
+
+          if (Number(result.changes) !== 1) {
+            throw new StateError(`Turn 领取失败，状态已变化：${turn.id}`)
+          }
+
+          claimedId = turn.id
+        }
       }
 
       this.#db.exec('COMMIT')
@@ -85,28 +97,30 @@ export class TurnRepository {
     return claimedId === undefined ? undefined : this.require(claimedId)
   }
 
-  /** 更新任务状态。`queued` 只能通过入队产生，不能直接写回。 */
-  updateState(id: string, state: TurnTransitionState, options: TurnUpdateOptions = {}): Turn {
-    if (!isTransitionState(state)) {
-      throw new StateError(`不允许的目标状态：${state}`)
-    }
-
+  /**
+   * 按严格状态转换更新任务。只允许从 `queued` 或 `running` 进入终态，
+   * 更新语句带原状态条件，避免与并发写入产生竞态。
+   */
+  updateState(id: string, state: TurnFinalState, options: TurnUpdateOptions = {}): Turn {
     const existing = this.require(id)
-    const now = nowIso()
-    const startedAt =
-      state === 'running' ? (existing.startedAt ?? now) : (existing.startedAt ?? null)
-    const finishedAt = isTerminalState(state) ? now : null
-    const error = options.error ?? (isTerminalState(state) ? (existing.error ?? null) : null)
+    assertTurnTransition(existing.state, state)
 
-    this.#db
+    const now = nowIso()
+    const error = options.error ?? existing.error ?? null
+
+    const result = this.#db
       .prepare(
         `
           UPDATE turns
-          SET state = ?, started_at = ?, finished_at = ?, error = ?, updated_at = ?
-          WHERE id = ?
+          SET state = ?, finished_at = ?, error = ?, updated_at = ?
+          WHERE id = ? AND state = ?
         `,
       )
-      .run(state, startedAt, finishedAt, error, now, id)
+      .run(state, now, error, now, id, existing.state)
+
+    if (Number(result.changes) !== 1) {
+      throw new StateError(`Turn 状态已变化，更新被拒绝：${id}`)
+    }
 
     return this.require(id)
   }
