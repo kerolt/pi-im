@@ -3,24 +3,25 @@ import type { PiImPaths } from "../config/paths.js";
 import type { PiImConfig } from "../config/schema.js";
 import { type InboundMessage, parseInboundMessage } from "../contracts/message.js";
 import { deliveryTargetKey } from "../contracts/target.js";
-import type { Bot } from "../domain/bot.js";
+import type { Bot, ModelRef } from "../domain/bot.js";
 import type { PersonaPreset } from "../domain/persona.js";
 import type { PiRuntime } from "../runtime/runtime.js";
 import type { SessionHandle } from "../runtime/session-handle.js";
 import type { StateStore } from "../state/store.js";
 import type { Turn } from "../state/types.js";
+import { persistBotModel, persistBotPersona } from "./bot-config.js";
 import {
   type CommandServices,
   commandAllowed,
   executeCommand,
   isImmediateCommand,
   isKnownCommand,
+  type ModelCatalog,
 } from "./commands.js";
 import { GatewayError } from "./errors.js";
 import type { GatewayEvent, GatewayEventListener, TurnTerminalState } from "./events.js";
 import { type InboundAcceptance, InboundService } from "./inbound.js";
 import { buildPromptInput } from "./input.js";
-import { persistBotPersona } from "./persona-switch.js";
 import { SessionRouter } from "./router.js";
 import { TurnScheduler } from "./scheduler.js";
 
@@ -50,6 +51,7 @@ export class Gateway {
   readonly scheduler: TurnScheduler;
   readonly inbound: InboundService;
   readonly paths: PiImPaths;
+  readonly #runtime: PiRuntime;
   readonly #bots: Map<string, Bot>;
   readonly #personas: Map<string, PersonaPreset>;
   readonly #listeners = new Set<GatewayEventListener>();
@@ -66,6 +68,7 @@ export class Gateway {
     validateBots(options.config.bots, options.personas, options.credentials);
 
     this.paths = options.paths;
+    this.#runtime = options.runtime;
     this.state = options.state;
     this.router = new SessionRouter({
       runtime: options.runtime,
@@ -101,6 +104,15 @@ export class Gateway {
         });
 
         // 写盘成功后才更新内存，保证失败时仍沿用旧人格。
+        this.#bots.set(updated.id, updated);
+
+        return updated;
+      },
+      modelCatalog: () => this.#modelCatalog(),
+      switchModel: async (botId, model) => {
+        const updated = await persistBotModel({ paths: this.paths, botId, model });
+
+        // 写盘成功后才更新内存，保证失败时仍沿用旧模型。
         this.#bots.set(updated.id, updated);
 
         return updated;
@@ -169,6 +181,22 @@ export class Gateway {
     }
 
     return this.inbound.accept(raw);
+  }
+
+  /**
+   * 模型目录：全部读本机已加载的模型定义，
+   * 不在命令路径上发起网络可用性刷新，避免聊天回复被供应商请求阻塞。
+   */
+  async #modelCatalog(): Promise<ModelCatalog> {
+    const modelRuntime = this.#runtime.modelRuntime;
+    const snapshot = modelRuntime.getAvailableSnapshot();
+
+    return {
+      available: (snapshot.length > 0 ? snapshot : modelRuntime.getModels()).map(toModelRef),
+      credentialsConfigured: snapshot.length > 0,
+      registered: modelRuntime.getModels().map(toModelRef),
+      providers: modelRuntime.getProviders().map((provider) => provider.id),
+    };
   }
 
   subscribe(listener: GatewayEventListener): () => void {
@@ -432,6 +460,10 @@ function decodeTurnPayload(turn: Turn): ReturnType<typeof parseInboundMessage> {
 
 function errorMessageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function toModelRef(model: { provider: string; id: string }): ModelRef {
+  return { provider: model.provider, id: model.id };
 }
 
 function validateBots(

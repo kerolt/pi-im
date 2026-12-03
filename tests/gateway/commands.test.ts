@@ -108,6 +108,7 @@ describe("控制命令", () => {
     expect(turnText(accepted.turnId)).toContain("/status");
     expect(turnText(accepted.turnId)).toContain("/preset [id]");
     expect(turnText(accepted.turnId)).toContain("别名 /persona");
+    expect(turnText(accepted.turnId)).toContain("/model [provider/id|default]");
     expect(testEnv.state.turns.find(accepted.turnId)?.state).toBe("succeeded");
     expect(await readEvidence(testEnv)).toEqual([]);
   });

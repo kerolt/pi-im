@@ -1,7 +1,7 @@
 import type { PiImConfig } from "../config/schema.js";
 import type { InboundMessage } from "../contracts/message.js";
 import { deliveryTargetKey } from "../contracts/target.js";
-import type { Bot } from "../domain/bot.js";
+import type { Bot, ModelRef } from "../domain/bot.js";
 import type { PersonaPreset } from "../domain/persona.js";
 import type { StateStore } from "../state/store.js";
 import { TURN_STATES } from "../state/types.js";
@@ -17,6 +17,7 @@ export const COMMAND_NAMES = [
   "/steer",
   "/compact",
   "/preset",
+  "/model",
 ] as const;
 
 export type CommandName = (typeof COMMAND_NAMES)[number];
@@ -43,6 +44,25 @@ export interface CommandServices {
    * 返回更新后的 Bot。
    */
   switchPersona: (botId: string, personaId: string) => Promise<Bot>;
+  /** 模型目录：可用模型、已注册模型与已注册 provider。 */
+  modelCatalog: () => Promise<ModelCatalog>;
+  /**
+   * 切换或清除 Bot 的默认模型：先写配置文件，成功后更新内存中的 Bot。
+   * `model` 为 undefined 时清除默认模型。
+   */
+  switchModel: (botId: string, model: ModelRef | undefined) => Promise<Bot>;
+}
+
+/** 模型目录快照，全部为 `provider/id` 形式的真实模型定义。 */
+export interface ModelCatalog {
+  /** 本机可用的模型；没有配置凭据时列出已注册模型。 */
+  available: readonly ModelRef[];
+  /** `available` 是否来自凭据已配置的可用性快照。 */
+  credentialsConfigured: boolean;
+  /** 已注册的全部模型，包含未配置凭据的 provider。 */
+  registered: readonly ModelRef[];
+  /** 已注册的 provider ID。 */
+  providers: readonly string[];
 }
 
 /** 把别名折算成规范名，未知命令原样返回。 */
@@ -115,6 +135,8 @@ export async function executeCommand(
       return compactText(services, bot, message, targetKey);
     case "/preset":
       return presetText(services, bot, message);
+    case "/model":
+      return modelText(services, bot, message, targetKey);
     default:
       throw new GatewayError(`未知命令：${rawName}`);
   }
@@ -130,6 +152,7 @@ function helpText(): string {
     "/steer <文字> — 向正在执行的回答补充说明",
     "/compact — 压缩当前会话上下文",
     "/preset [id] — 查看默认人格；带 id 时切换（别名 /persona，仅管理员）",
+    "/model [provider/id|default] — 查看当前与默认模型；切换默认模型（仅管理员）",
   ];
 
   return lines.join("\n");
@@ -332,4 +355,165 @@ function presetListText(bot: Bot, personas: ReadonlyMap<string, PersonaPreset>):
   lines.push("用法：/preset <id> 切换默认人格（仅管理员）");
 
   return lines.join("\n");
+}
+
+/** 模型参数格式：单个 provider/id。 */
+const PROVIDER_PATTERN = /^[a-z][a-z0-9-]*$/;
+const MODEL_ID_PATTERN = /^[^/\s]+$/;
+const MODEL_USAGE = "用法：/model <provider>/<id> 切换默认模型；/model default 回到 Pi 默认模型。";
+
+/** 查看当前模型与可用模型，或切换 Bot 的默认模型。 */
+async function modelText(
+  services: CommandServices,
+  bot: Bot,
+  message: InboundMessage,
+  targetKey: string,
+): Promise<string> {
+  const argument = commandArgs(message)
+    .split(/\s+/)
+    .filter((part) => part !== "")[0];
+
+  if (argument === undefined) {
+    return modelListText(services, bot, targetKey);
+  }
+
+  if (!bot.access.admins.includes(message.sender.id)) {
+    return "只有管理员可以切换模型。";
+  }
+
+  if (argument === "default") {
+    return clearModelText(services, bot);
+  }
+
+  const requested = parseModelRef(argument);
+  if (requested === undefined) {
+    return MODEL_USAGE;
+  }
+
+  const catalog = await services.modelCatalog();
+  const known = catalog.registered.some(
+    (model) => model.provider === requested.provider && model.id === requested.id,
+  );
+
+  if (!known) {
+    return unavailableModelText(requested, catalog);
+  }
+
+  if (bot.model?.provider === requested.provider && bot.model.id === requested.id) {
+    return `当前默认模型已经是 ${formatModel(requested)}，无需切换。`;
+  }
+
+  await services.switchModel(bot.id, requested);
+
+  return [
+    `已把默认模型切换为 ${formatModel(requested)}。`,
+    "当前会话沿用原模型，发送 /new 后可使用新模型。",
+  ].join("\n");
+}
+
+async function clearModelText(services: CommandServices, bot: Bot): Promise<string> {
+  if (bot.model === undefined) {
+    return "当前已经是 Pi 默认模型，无需切换。";
+  }
+
+  await services.switchModel(bot.id, undefined);
+
+  return [
+    "已清除默认模型，新会话使用 Pi 默认模型。",
+    "当前会话沿用原模型，发送 /new 后可使用 Pi 默认模型。",
+  ].join("\n");
+}
+
+async function modelListText(
+  services: CommandServices,
+  bot: Bot,
+  targetKey: string,
+): Promise<string> {
+  const handle = services.router.getHandle(targetKey);
+  const current = handle?.model;
+  const catalog = await services.modelCatalog();
+  const lines = [
+    `当前会话模型：${current === undefined ? "未建立会话" : `${current.provider}/${current.id}`}`,
+    `Bot 默认模型：${bot.model === undefined ? "Pi 默认" : formatModel(bot.model)}`,
+  ];
+
+  if (catalog.available.length === 0) {
+    lines.push("可用模型：本机没有可用模型，请检查 Pi 的 auth.json 与 models.json。", MODEL_USAGE);
+
+    return lines.join("\n");
+  }
+
+  lines.push(
+    catalog.credentialsConfigured
+      ? "可用模型："
+      : "可用模型（未检测到凭据配置，列出本机注册的模型）：",
+  );
+
+  for (const [provider, ids] of groupByProvider(catalog.available)) {
+    const shown = ids.slice(0, 10);
+    const rest = ids.length - shown.length;
+    const suffix = rest > 0 ? ` …（还有 ${rest} 个）` : "";
+    lines.push(`- ${provider}: ${shown.join("，")}${suffix}`);
+  }
+
+  lines.push(MODEL_USAGE);
+
+  return lines.join("\n");
+}
+
+function unavailableModelText(requested: ModelRef, catalog: ModelCatalog): string {
+  const model = formatModel(requested);
+  const providerKnown = catalog.providers.includes(requested.provider);
+
+  if (!providerKnown) {
+    const providers = [...new Set(catalog.available.map((entry) => entry.provider))];
+    const hint =
+      providers.length === 0
+        ? "本机没有可用 provider，请检查 Pi 的 auth.json 与 models.json。"
+        : `可用 provider：${providers.join("，")}`;
+
+    return `模型不可用：${model}\n${hint}`;
+  }
+
+  const ids = catalog.registered
+    .filter((entry) => entry.provider === requested.provider)
+    .map((entry) => entry.id);
+
+  return `模型不可用：${model}\n${requested.provider} 的可用模型：${ids.join("，")}`;
+}
+
+function groupByProvider(models: readonly ModelRef[]): Map<string, string[]> {
+  const groups = new Map<string, string[]>();
+
+  for (const model of models) {
+    const ids = groups.get(model.provider) ?? [];
+    ids.push(model.id);
+    groups.set(model.provider, ids);
+  }
+
+  return groups;
+}
+
+function parseModelRef(argument: string): ModelRef | undefined {
+  const parts = argument.split("/");
+
+  if (parts.length !== 2) {
+    return undefined;
+  }
+
+  const [provider, id] = parts;
+
+  if (provider === undefined || id === undefined) {
+    return undefined;
+  }
+
+  if (!PROVIDER_PATTERN.test(provider) || !MODEL_ID_PATTERN.test(id)) {
+    return undefined;
+  }
+
+  return { provider, id };
+}
+
+function formatModel(model: ModelRef): string {
+  return `${model.provider}/${model.id}`;
 }

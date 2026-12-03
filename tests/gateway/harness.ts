@@ -51,6 +51,8 @@ export interface GatewayTestEnvOptions {
   configFile?: PiImConfig;
   /** 不写 config.json，用于测试配置缺失时的行为。 */
   skipConfigFile?: boolean;
+  /** 写入 `<agentDir>/models.json` 的内容，在创建 PiRuntime 之前写入。 */
+  modelsJson?: unknown;
 }
 
 export const defaultPersona: PersonaPreset = {
@@ -128,6 +130,16 @@ export async function createGatewayTestEnv(
 
   if (options.skipConfigFile !== true) {
     await writePiImConfigAtomic(paths.configPath, options.configFile ?? config);
+  }
+
+  if (options.modelsJson !== undefined) {
+    await writeFile(
+      join(agentDir, "models.json"),
+      `${JSON.stringify(options.modelsJson, null, 2)}\n`,
+      {
+        mode: 0o600,
+      },
+    );
   }
 
   const credentials: ResolvedCredentials = Object.fromEntries(
