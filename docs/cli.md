@@ -34,13 +34,14 @@
 
 ## 交互请求
 
-Pi 扩展的 `ctx.ui.select`、`ctx.ui.confirm` 与 `ctx.ui.input` 会转成聊天提问并写入状态库 `interactions` 表，默认十分钟有效，扩展传 `timeout` 时以该值为准。提问包含问题、带序号的选项与回答方式，发到原聊天与话题。
+Pi 扩展的 `ctx.ui.select`、`ctx.ui.confirm` 与 `ctx.ui.input` 会转成聊天提问并写入状态库 `interactions` 表，默认十分钟有效，扩展传 `timeout` 时以该值为准。
 
-- 回答：下一条非命令消息，需遵守发送者与群白名单但不要求 @机器人；机器人消息仍拒绝。
-- `confirm` 接受 是/确认/yes/y 与 否/取消/no/n；`select` 接受序号或选项 ID，多选支持逗号、顿号与空格；`text` 取全文并按 `maxLength` 校验。
-- 解析成功写库为 `answered` 并结算扩展，回一条确认；解析失败只回用法，请求继续等待，不交给模型。
-- 到期写为 `expired` 并按取消结算；会话释放或网关停止写为 `cancelled`；重启时遗留 `pending` 一律标记 `cancelled`。
-- 同一目标键的新请求会先把旧请求取消。回答事件共用持久去重。
+- 形态：飞书支持 `confirm`、`select`、`text`，投递层按能力发交互卡片（`update_multi` 为 true）；不支持时发纯文本提问，两者互斥。
+- 按钮：`confirm` 为是/否两个按钮，单选 `select` 每个选项一个按钮，按钮值携带请求 ID 与回答；多选与 `text` 用文字回复。
+- 卡片回调：`cardAction` 事件转成 `InteractionAnswer`，网关校验请求仍等待、回答内容合法、操作者符合访问策略（不要求 @机器人），通过后写库为 `answered` 并结算扩展，再用 `updateCard` 把卡片改成“已记录回答”或拒绝原因。
+- 文字回答：下一条非命令消息，需遵守发送者与群白名单但不要求 @机器人；机器人消息仍拒绝。`confirm` 接受 是/确认/yes/y 与 否/取消/no/n；`select` 接受序号或选项 ID，多选支持逗号、顿号与空格；`text` 取全文并按 `maxLength` 校验。
+- 拒绝与重复：非白名单操作者、选项不属于请求、单选多值、文本超长、类型不匹配都只拒绝不结算；重复点击与过期后点击返回已处理，不二次结算。
+- 到期写为 `expired` 并按取消结算；会话释放或网关停止写为 `cancelled`；重启时遗留 `pending` 一律标记 `cancelled`。同一目标键的新请求会先把旧请求取消。
 
 ## 聊天控制命令
 

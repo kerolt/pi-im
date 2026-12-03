@@ -143,6 +143,8 @@ export interface InteractionRecord {
   targetKey: string;
   /** 等待回答的回合，重启后可能已经结束。 */
   turnId?: string;
+  /** 提问所在会话类型，回答鉴权时使用。 */
+  conversationType?: string;
   requestJson: string;
   state: InteractionState;
   createdAt: string;
@@ -156,6 +158,7 @@ export interface InteractionCreateInput {
   botId: string;
   targetKey: string;
   turnId?: string;
+  conversationType?: string;
   requestJson: string;
   createdAt?: string;
 }

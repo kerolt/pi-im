@@ -1,4 +1,5 @@
 import {
+  type CardActionEvent,
   createLarkChannel,
   type LarkChannel,
   type LarkChannelOptions,
@@ -17,6 +18,7 @@ export interface FeishuStreamController {
 
 export interface FeishuTransportHandlers {
   message: (message: NormalizedMessage) => void | Promise<void>;
+  cardAction?: (event: CardActionEvent) => void | Promise<void>;
   error?: (error: unknown) => void;
   reconnecting?: () => void;
   reconnected?: () => void;
@@ -45,6 +47,8 @@ export interface FeishuTransport {
   downloadMessageResource(messageId: string, fileKey: string, type: ResourceType): Promise<Buffer>;
   /** 读取被回复消息的发送者，用于确认群聊回复针对当前 Bot。 */
   getMessage(messageId: string): Promise<FeishuMessageSender | undefined>;
+  /** 更新已发送卡片的内容。 */
+  updateCard(messageId: string, card: object): Promise<void>;
   /** 当前 Bot 的 open_id，来自 SDK 连接后的机器人身份。 */
   botOpenId(): string | undefined;
   connectionState?(): string | undefined;
@@ -61,6 +65,7 @@ export function wrapLarkChannel(channel: LarkChannel): FeishuTransport {
     subscribe: (handlers) =>
       channel.on({
         message: handlers.message,
+        ...(handlers.cardAction === undefined ? {} : { cardAction: handlers.cardAction }),
         ...(handlers.error === undefined ? {} : { error: handlers.error }),
         ...(handlers.reconnecting === undefined ? {} : { reconnecting: handlers.reconnecting }),
         ...(handlers.reconnected === undefined ? {} : { reconnected: handlers.reconnected }),
@@ -95,6 +100,7 @@ export function wrapLarkChannel(channel: LarkChannel): FeishuTransport {
           };
     },
     botOpenId: () => channel.botIdentity?.openId,
+    updateCard: (messageId, card) => channel.updateCard(messageId, card),
     connectionState: () => channel.getConnectionStatus()?.state,
   };
 }

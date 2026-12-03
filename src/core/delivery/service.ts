@@ -10,6 +10,7 @@ import { deliveryTargetKey } from "../contracts/target.js";
 import type { GatewayEvent, TurnTerminalState } from "../gateway/events.js";
 import type { Gateway } from "../gateway/gateway.js";
 import type { StateStore } from "../state/store.js";
+import { interactionDeliveryOf } from "./interaction.js";
 import { StreamCommandQueue } from "./stream-queue.js";
 
 export interface DeliveryServiceOptions {
@@ -79,6 +80,11 @@ export class DeliveryService {
       return;
     }
 
+    if (event.type === "interaction_request") {
+      await this.#deliverInteraction(event);
+      return;
+    }
+
     const task = this.#finish(event.turnId, event.state, event.error);
     this.#tasks.set(event.turnId, task);
 
@@ -129,6 +135,51 @@ export class DeliveryService {
         },
       ],
       ...anchor,
+    };
+
+    assertOutboundSupported(message, adapter.capabilities);
+    await adapter.send(message);
+  }
+
+  /**
+   * 交互提问：渠道支持该交互类型时发卡片，否则发纯文本。
+   * 两种形态互斥，同一条提问只会发送一次。
+   */
+  async #deliverInteraction(
+    event: Extract<GatewayEvent, { type: "interaction_request" }>,
+  ): Promise<void> {
+    const adapter = this.#adapterFor(event.botId);
+
+    if (adapter === undefined) {
+      return;
+    }
+
+    const delivery = interactionDeliveryOf({
+      request: event.request,
+      target: event.target,
+      capabilities: adapter.capabilities,
+      fallbackText: event.fallbackText,
+      ...(event.replyToMessageId === undefined ? {} : { replyToMessageId: event.replyToMessageId }),
+      ...(event.target.threadId === undefined ? {} : { replyInThread: true }),
+    });
+
+    if (delivery.kind === "card") {
+      assertOutboundSupported(delivery.message, adapter.capabilities);
+      await adapter.send(delivery.message);
+      return;
+    }
+
+    const message: OutboundMessage = {
+      target: event.target,
+      blocks: [
+        {
+          kind: "text",
+          text: delivery.text,
+          format: adapter.capabilities.markdown ? "markdown" : "plain",
+        },
+      ],
+      ...(event.replyToMessageId === undefined ? {} : { replyToMessageId: event.replyToMessageId }),
+      ...(event.target.threadId === undefined ? {} : { replyInThread: true }),
     };
 
     assertOutboundSupported(message, adapter.capabilities);

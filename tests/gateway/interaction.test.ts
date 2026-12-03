@@ -58,6 +58,16 @@ function notices(): string[] {
     .map((event) => event.text);
 }
 
+/** 交互提问的纯文本形态；网关在测试环境不接适配器，因此按降级文本断言。 */
+function questions(): string[] {
+  return events
+    .filter(
+      (event): event is Extract<GatewayEvent, { type: "interaction_request" }> =>
+        event.type === "interaction_request",
+    )
+    .map((event) => event.fallbackText);
+}
+
 function startFlow(text: string, eventId: string, targetKey = DIRECT_KEY): void {
   const acceptance = currentGateway().accept(
     inbound({ eventId, blocks: [{ kind: "text", text }] }),
@@ -91,9 +101,9 @@ describe("交互请求：confirm", () => {
     const testEnv = await setup();
     startFlow("confirm-flow", "evt_confirm_1");
 
-    await waitFor(() => notices().length > 0);
+    await waitFor(() => questions().length > 0);
 
-    const question = notices()[0] ?? "";
+    const question = questions()[0] ?? "";
     expect(question).toContain("部署确认");
     expect(question).toContain("是否继续部署？");
     expect(question).toContain("请回复 是 或 否");
@@ -125,7 +135,7 @@ describe("交互请求：confirm", () => {
     const testEnv = await setup();
     startFlow("confirm-flow", "evt_confirm_no");
 
-    await waitFor(() => notices().length > 0);
+    await waitFor(() => questions().length > 0);
     currentGateway().accept(
       inbound({ eventId: "evt_confirm_no_answer", blocks: [{ kind: "text", text: "否" }] }),
     );
@@ -142,8 +152,8 @@ describe("交互请求：select", () => {
     const testEnv = await setup();
     startFlow("select-flow", "evt_select_1");
 
-    await waitFor(() => notices().length > 0);
-    const question = notices()[0] ?? "";
+    await waitFor(() => questions().length > 0);
+    const question = questions()[0] ?? "";
     expect(question).toContain("1. 开发环境");
     expect(question).toContain("2. 生产环境");
 
@@ -183,7 +193,7 @@ describe("交互请求：text", () => {
     const testEnv = await setup();
     startFlow("input-flow", "evt_input_1");
 
-    await waitFor(() => notices().length > 0);
+    await waitFor(() => questions().length > 0);
 
     const tooLong = "长".repeat(4097);
     const rejected = currentGateway().accept(

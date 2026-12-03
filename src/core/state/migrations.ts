@@ -134,6 +134,7 @@ export const MIGRATIONS: readonly Migration[] = [
           bot_id TEXT NOT NULL,
           target_key TEXT NOT NULL,
           turn_id TEXT,
+          conversation_type TEXT,
           request_json TEXT NOT NULL,
           state TEXT NOT NULL CHECK (state IN ('pending', 'answered', 'cancelled', 'expired')),
           created_at TEXT NOT NULL,

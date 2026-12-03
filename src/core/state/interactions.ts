@@ -11,7 +11,7 @@ import {
 } from "./types.js";
 
 const COLUMNS =
-  "request_id, bot_id, target_key, turn_id, request_json, state, created_at, settled_at, answer_json";
+  "request_id, bot_id, target_key, turn_id, conversation_type, request_json, state, created_at, settled_at, answer_json";
 
 /**
  * 交互请求仓储。请求只能从 `pending` 进入 `answered`、`cancelled` 或 `expired`，
@@ -31,7 +31,7 @@ export class InteractionRepository {
       .prepare(
         `
           INSERT INTO interactions (${COLUMNS})
-          VALUES (?, ?, ?, ?, ?, 'pending', ?, NULL, NULL)
+          VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, NULL, NULL)
         `,
       )
       .run(
@@ -39,6 +39,7 @@ export class InteractionRepository {
         input.botId,
         input.targetKey,
         input.turnId ?? null,
+        input.conversationType ?? null,
         input.requestJson,
         createdAt,
       );
@@ -184,12 +185,14 @@ function toInteraction(row: Row): InteractionRecord {
   const settledAt = readOptionalString(row, "settled_at");
   const answerJson = readOptionalString(row, "answer_json");
   const turnId = readOptionalString(row, "turn_id");
+  const conversationType = readOptionalString(row, "conversation_type");
 
   return {
     requestId: readString(row, "request_id"),
     botId: readString(row, "bot_id"),
     targetKey: readString(row, "target_key"),
     ...(turnId === undefined ? {} : { turnId }),
+    ...(conversationType === undefined ? {} : { conversationType }),
     requestJson: readString(row, "request_json"),
     state: state as InteractionState,
     createdAt: readString(row, "created_at"),

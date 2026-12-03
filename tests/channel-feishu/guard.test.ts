@@ -67,7 +67,7 @@ describe("飞书出站目标校验", () => {
     expect(producerCalled).toBe(false);
   });
 
-  it("不支持的交互块返回 failed 回执", async () => {
+  it("交互块转换为卡片输入", () => {
     const message: OutboundMessage = {
       target,
       blocks: [
@@ -80,12 +80,8 @@ describe("飞书出站目标校验", () => {
       ],
     };
 
-    const receipt = await adapter.send(message);
-
-    expect(receipt.status).toBe("failed");
-    if (receipt.status === "failed") {
-      expect(receipt.error.message).toContain("飞书交互块尚未支持");
-    }
+    const [step] = buildOutboundSendSteps(message);
+    expect(step?.input).toMatchObject({ card: { config: { update_multi: true } } });
   });
 
   it("平台文件键返回 failed 回执", async () => {

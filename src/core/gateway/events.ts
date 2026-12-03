@@ -1,3 +1,4 @@
+import type { InteractionRequest } from "../contracts/interaction.js";
 import type { DeliveryTarget } from "../contracts/target.js";
 import type { RuntimeEvent } from "../runtime/events.js";
 
@@ -21,6 +22,21 @@ export type GatewayEvent =
       targetKey: string;
       target: DeliveryTarget;
       text: string;
+      turnId?: string;
+      replyToMessageId?: string;
+    }
+  /**
+   * 交互提问。投递层按渠道能力选择卡片或纯文本，
+   * 二者只会发送一个。
+   */
+  | {
+      type: "interaction_request";
+      botId: string;
+      targetKey: string;
+      target: DeliveryTarget;
+      request: InteractionRequest;
+      /** 渠道不支持卡片时使用的纯文本提问。 */
+      fallbackText: string;
       turnId?: string;
       replyToMessageId?: string;
     };

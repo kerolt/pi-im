@@ -86,8 +86,8 @@ export async function startAgentRuntime(options: AgentRuntimeOptions = {}): Prom
       onInboundMessage: async (message) => {
         gateway?.accept(message);
       },
-      onInteractionAnswer: async () => {
-        throw new Error("交互回答尚未实现");
+      onInteractionAnswer: async (answer) => {
+        return requireDefined(gateway, "网关未初始化").answerInteraction(answer);
       },
     });
     await channelManager.start();

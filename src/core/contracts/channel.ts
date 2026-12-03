@@ -1,7 +1,11 @@
 import { type Static, Type } from "typebox";
 import type { Bot } from "../domain/bot.js";
 import type { DeliveryReceipt, DeliveryUpdate } from "./delivery.js";
-import type { InteractionAnswer, InteractionKind } from "./interaction.js";
+import type {
+  InteractionAnswer,
+  InteractionAnswerOutcome,
+  InteractionKind,
+} from "./interaction.js";
 import type { InboundMessage, OutboundMessage } from "./message.js";
 import { ChannelIdSchema, IsoTimestampSchema } from "./primitives.js";
 import type { DeliveryTarget } from "./target.js";
@@ -69,7 +73,7 @@ export interface ChannelAdapterContext {
   readonly bot: Bot;
   readonly credentials: ChannelCredentials;
   readonly onInboundMessage: (message: InboundMessage) => Promise<void>;
-  readonly onInteractionAnswer: (answer: InteractionAnswer) => Promise<void>;
+  readonly onInteractionAnswer: (answer: InteractionAnswer) => Promise<InteractionAnswerOutcome>;
 }
 
 /** 渠道流式控制器。平台必须提供追加与整体替换两种能力。 */

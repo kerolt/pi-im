@@ -136,6 +136,29 @@ export const InteractionAnswerSchema = Type.Object(
 
 export type InteractionAnswer = Static<typeof InteractionAnswerSchema>;
 
+/** 一次交互回答的结果，供适配器判断是否更新卡片。 */
+export const InteractionAnswerOutcomeSchema = Type.Union([
+  Type.Object(
+    {
+      kind: Type.Literal("answered"),
+      requestId: IdentifierSchema,
+      /** 回答摘要，卡片更新时展示。 */
+      summary: Type.String({ maxLength: 512 }),
+    },
+    { additionalProperties: false },
+  ),
+  Type.Object(
+    {
+      kind: Type.Literal("rejected"),
+      requestId: Type.Optional(IdentifierSchema),
+      reason: Type.String({ minLength: 1, maxLength: 512 }),
+    },
+    { additionalProperties: false },
+  ),
+]);
+
+export type InteractionAnswerOutcome = Static<typeof InteractionAnswerOutcomeSchema>;
+
 export const parseInteractionRequest = createParser(InteractionRequestSchema, "InteractionRequest");
 export const parseInteractionResponse = createParser(
   InteractionResponseSchema,

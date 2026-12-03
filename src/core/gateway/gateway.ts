@@ -1,6 +1,7 @@
 import type { ResolvedCredentials } from "../config/credentials.js";
 import type { PiImPaths } from "../config/paths.js";
 import type { PiImConfig } from "../config/schema.js";
+import type { InteractionAnswer, InteractionAnswerOutcome } from "../contracts/interaction.js";
 import { type InboundMessage, parseInboundMessage } from "../contracts/message.js";
 import { deliveryTargetKey } from "../contracts/target.js";
 import type { Bot, ModelRef } from "../domain/bot.js";
@@ -124,6 +125,7 @@ export class Gateway {
     this.#interactions = new InteractionCoordinator({
       state: options.state,
       resolveHandle: (targetKey) => this.router.getHandle(targetKey),
+      bots: this.#bots,
       emit: (event) => this.#emit(event),
     });
     this.inbound = new InboundService({
@@ -210,6 +212,11 @@ export class Gateway {
       registered: modelRuntime.getModels().map(toModelRef),
       providers: modelRuntime.getProviders().map((provider) => provider.id),
     };
+  }
+
+  /** 卡片按钮回答：交给交互协调器校验并结算。 */
+  answerInteraction(answer: InteractionAnswer): InteractionAnswerOutcome {
+    return this.#interactions.answerInteraction(answer);
   }
 
   subscribe(listener: GatewayEventListener): () => void {
@@ -373,6 +380,7 @@ export class Gateway {
         {
           botId: bot.id,
           targetKey: turn.targetKey,
+          conversationType: message.conversation.type,
           turnId: turn.id,
           ...(message.messageId === undefined ? {} : { replyToMessageId: message.messageId }),
         },

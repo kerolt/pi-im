@@ -33,7 +33,7 @@ function createManager(
     credentials,
     registry,
     onInboundMessage: async () => {},
-    onInteractionAnswer: async () => {},
+    onInteractionAnswer: async () => ({ kind: "rejected", reason: "测试环境不处理卡片回答" }),
   });
 }
 

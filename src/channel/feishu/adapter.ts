@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import type {
+  CardActionEvent,
   NormalizedMessage,
   ResourceType,
   SendInput,
@@ -23,12 +24,19 @@ import type {
   InboundContentBlock,
   InboundMessage,
   InboundTrigger,
+  InteractionAnswer,
   MediaSource,
   OutboundMessage,
   StreamDeliveryOptions,
 } from "../../core/contracts/index.js";
 import { ContractError } from "../../core/contracts/validation.js";
 import type { Bot } from "../../core/domain/bot.js";
+import {
+  buildInteractionCard,
+  buildInteractionResultCard,
+  cardInputOf,
+  parseCardActionValue,
+} from "./card.js";
 import { createRealFeishuTransport, type FeishuTransport } from "./transport.js";
 
 const CHANNEL_ID = "feishu";
@@ -76,7 +84,7 @@ export class FeishuChannelAdapter implements ChannelAdapter {
       markdown: true,
       cards: true,
       media: { image: true, file: true },
-      interactions: [],
+      interactions: ["confirm", "select", "text"],
     };
 
     this.#transport = createRealFeishuTransport(transportOptions(credentials));
@@ -92,6 +100,9 @@ export class FeishuChannelAdapter implements ChannelAdapter {
       message: async (message) => {
         const inbound = await this.convertInbound(message);
         await this.#context?.onInboundMessage(inbound);
+      },
+      cardAction: async (event) => {
+        await this.#handleCardAction(event);
       },
       error: (error) => {
         this.#state = "failed";
@@ -116,6 +127,28 @@ export class FeishuChannelAdapter implements ChannelAdapter {
     this.#unsubscribe = undefined;
     await this.#transport.disconnect();
     this.#state = "disconnected";
+  }
+
+  /**
+   * 卡片按钮回答：转换成 `InteractionAnswer` 交给网关，
+   * 再根据结果更新原卡片。非本应用写入的按钮直接忽略。
+   */
+  async #handleCardAction(event: CardActionEvent): Promise<void> {
+    const answer = convertCardAction(event);
+
+    if (answer === undefined) {
+      return;
+    }
+
+    const context = this.#context;
+
+    if (context === undefined) {
+      return;
+    }
+
+    const outcome = await context.onInteractionAnswer(answer);
+
+    await this.#transport.updateCard(event.messageId, buildInteractionResultCard(outcome));
   }
 
   status(): ChannelStatus {
@@ -457,8 +490,27 @@ function sendInputOf(block: OutboundMessage["blocks"][number]): SendInput {
     case "file":
       return { file: { source: mediaSourceOf(block.source), fileName: block.name } };
     case "interaction":
-      throw new Error("飞书交互块尚未支持");
+      return { card: buildInteractionCard(cardInputOf(block)) };
   }
+}
+
+/** 把 SDK 的卡片回调事件转换为统一的回答。非本应用的结构返回 undefined。 */
+export function convertCardAction(
+  event: CardActionEvent,
+  now: () => Date = () => new Date(),
+): InteractionAnswer | undefined {
+  const parsed = parseCardActionValue(event.action.value);
+
+  if (parsed === undefined) {
+    return undefined;
+  }
+
+  return {
+    requestId: parsed.piImRequestId,
+    answeredBy: { id: event.operator.openId, isBot: false },
+    response: parsed.piImResponse,
+    answeredAt: now().toISOString(),
+  };
 }
 
 function mediaSourceOf(source: MediaSource): string {

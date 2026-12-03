@@ -5,6 +5,7 @@ import type {
   ChannelConnectionState,
   InboundMessage,
   InteractionAnswer,
+  InteractionAnswerOutcome,
 } from "../contracts/index.js";
 import type { Bot } from "../domain/bot.js";
 import { ChannelError } from "./errors.js";
@@ -15,7 +16,7 @@ export interface ChannelManagerOptions {
   /** 静态渠道注册表，按渠道标识查找工厂。 */
   registry: ReadonlyMap<string, ChannelAdapterFactory>;
   onInboundMessage: (message: InboundMessage) => Promise<void>;
-  onInteractionAnswer: (answer: InteractionAnswer) => Promise<void>;
+  onInteractionAnswer: (answer: InteractionAnswer) => Promise<InteractionAnswerOutcome>;
 }
 
 /** 渠道运行状态，控制接口与状态输出使用。 */

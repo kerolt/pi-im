@@ -34,7 +34,7 @@ describe("真实飞书连接", () => {
       bot,
       credentials: { appId: appId ?? "", appSecret: appSecret ?? "" },
       onInboundMessage: async () => {},
-      onInteractionAnswer: async () => {},
+      onInteractionAnswer: async () => ({ kind: "rejected", reason: "测试环境不处理卡片回答" }),
     });
 
     expect(adapter.status().state).toBe("connected");

@@ -1,5 +1,6 @@
 import {
   type InteractionAnswer,
+  type InteractionAnswerOutcome,
   type InteractionInput,
   type InteractionRequest,
   type InteractionResponse,
@@ -8,6 +9,7 @@ import {
 } from "../contracts/interaction.js";
 import type { InboundMessage } from "../contracts/message.js";
 import { deliveryTargetKey } from "../contracts/target.js";
+import type { Bot } from "../domain/bot.js";
 import type { InteractionSettledReason } from "../runtime/events.js";
 import type { SessionHandle } from "../runtime/session-handle.js";
 import type { StateStore } from "../state/store.js";
@@ -26,6 +28,8 @@ export interface InteractionAnswerResult {
 export interface InteractionCoordinatorOptions {
   state: StateStore;
   resolveHandle: (targetKey: string) => SessionHandle | undefined;
+  /** Bot 配置，卡片回答时校验操作者权限。 */
+  bots: ReadonlyMap<string, Bot>;
   emit: (event: GatewayEvent) => void;
   /** 可注入时钟，测试用来构造已到期的请求。 */
   now?: () => number;
@@ -34,6 +38,8 @@ export interface InteractionCoordinatorOptions {
 interface RequestContext {
   botId: string;
   targetKey: string;
+  /** 提问所在会话类型，回答鉴权时使用。 */
+  conversationType?: string;
   turnId?: string;
   replyToMessageId?: string;
 }
@@ -45,6 +51,7 @@ interface RequestContext {
 export class InteractionCoordinator {
   readonly #state: StateStore;
   readonly #resolveHandle: (targetKey: string) => SessionHandle | undefined;
+  readonly #bots: ReadonlyMap<string, Bot>;
   readonly #emit: (event: GatewayEvent) => void;
   readonly #now: () => number;
   readonly #timers = new Map<string, NodeJS.Timeout>();
@@ -52,6 +59,7 @@ export class InteractionCoordinator {
   constructor(options: InteractionCoordinatorOptions) {
     this.#state = options.state;
     this.#resolveHandle = options.resolveHandle;
+    this.#bots = options.bots;
     this.#emit = options.emit;
     this.#now = options.now ?? Date.now;
   }
@@ -91,12 +99,26 @@ export class InteractionCoordinator {
       botId: request.botId,
       targetKey: context.targetKey,
       ...(context.turnId === undefined ? {} : { turnId: context.turnId }),
+      ...(context.conversationType === undefined
+        ? {}
+        : { conversationType: context.conversationType }),
       requestJson: JSON.stringify(request),
       createdAt: request.createdAt,
     });
 
     this.#scheduleExpiry(request);
-    this.#emitNoticeFor(request, formatRequestText(request), context);
+    this.#emit({
+      type: "interaction_request",
+      botId: request.botId,
+      targetKey: context.targetKey,
+      target,
+      request,
+      fallbackText: formatRequestText(request),
+      ...(context.turnId === undefined ? {} : { turnId: context.turnId }),
+      ...(context.replyToMessageId === undefined
+        ? {}
+        : { replyToMessageId: context.replyToMessageId }),
+    });
   }
 
   /** 运行时结算事件：把状态写回状态库，过期时补一条提示。 */
@@ -180,6 +202,66 @@ export class InteractionCoordinator {
     });
 
     return { requestId: record.requestId, turnId: record.turnId ?? "", answered: true };
+  }
+
+  /**
+   * 卡片按钮回答：校验请求、回答内容与操作者权限后结算；
+   * 拒绝路径返回原因，不抛异常，也不两次结算。
+   */
+  answerInteraction(answer: InteractionAnswer): InteractionAnswerOutcome {
+    const record = this.#state.interactions.find(answer.requestId);
+
+    if (record === undefined) {
+      return {
+        kind: "rejected",
+        requestId: answer.requestId,
+        reason: "请求不存在或已处理",
+      };
+    }
+
+    if (record.state !== "pending") {
+      return {
+        kind: "rejected",
+        requestId: record.requestId,
+        reason: `请求已经${stateText(record.state)}，不会重复结算`,
+      };
+    }
+
+    const request = parseRequest(record);
+    const contentProblem = responseProblem(request, answer.response);
+
+    if (contentProblem !== undefined) {
+      return { kind: "rejected", requestId: record.requestId, reason: contentProblem };
+    }
+
+    const bot = this.#bots.get(record.botId);
+
+    if (bot === undefined) {
+      throw new GatewayError(`Bot 不存在：${record.botId}`);
+    }
+
+    const accessProblem = answerAccessProblem(bot, record, request, answer);
+
+    if (accessProblem !== undefined) {
+      return { kind: "rejected", requestId: record.requestId, reason: accessProblem };
+    }
+
+    const handle = this.#resolveHandle(record.targetKey);
+
+    if (handle === undefined) {
+      throw new GatewayError(`交互回答找不到会话：${record.targetKey}`);
+    }
+
+    // 先落库再结算扩展侧，保证状态与回答一致。
+    this.#state.interactions.settle(record.requestId, "answered", JSON.stringify(answer));
+    this.#clearTimer(record.requestId);
+    handle.answerInteraction(record.requestId, answer.response);
+
+    return {
+      kind: "answered",
+      requestId: record.requestId,
+      summary: summaryText(request.input, answer.response),
+    };
   }
 
   /** 网关停止：取消全部等待中的请求，状态库与扩展侧同时结算。 */
@@ -446,4 +528,125 @@ function messageText(message: InboundMessage): string {
     .filter((block) => block.kind === "text")
     .map((block) => (block.kind === "text" ? block.text : ""))
     .join("\n");
+}
+
+/** 回答内容与请求是否一致：类型、选项归属、单选数量、文本长度。 */
+function responseProblem(
+  request: InteractionRequest,
+  response: InteractionResponse,
+): string | undefined {
+  if (response.kind !== request.input.kind) {
+    return `回答类型与请求不一致：需要 ${kindLabel(request.input.kind)}`;
+  }
+
+  switch (response.kind) {
+    case "confirm":
+      return undefined;
+    case "select": {
+      const input = request.input;
+      const options = input.kind === "select" ? input.options : [];
+      const allowed = new Set(options.map((option) => option.id));
+      const unknown = response.optionIds.filter((id) => !allowed.has(id));
+
+      if (unknown.length > 0) {
+        return `选项不属于该请求：${unknown.join("，")}`;
+      }
+
+      if (new Set(response.optionIds).size !== response.optionIds.length) {
+        return "选项重复";
+      }
+
+      const multiple = input.kind === "select" && input.multiple === true;
+
+      if (!multiple && response.optionIds.length !== 1) {
+        return "这是单选，只能提交一个选项";
+      }
+
+      return undefined;
+    }
+    case "text": {
+      const maxLength = request.input.kind === "text" ? request.input.maxLength : undefined;
+
+      if (response.text.trim() === "") {
+        return "回答不能为空";
+      }
+
+      if (maxLength !== undefined && response.text.length > maxLength) {
+        return `回答超过 ${maxLength} 字`;
+      }
+
+      return undefined;
+    }
+  }
+}
+
+/** 卡片操作者按 Bot 访问策略校验；交互回答不要求 @机器人。 */
+function answerAccessProblem(
+  bot: Bot,
+  record: InteractionRecord,
+  request: InteractionRequest,
+  answer: InteractionAnswer,
+): string | undefined {
+  const actor = answer.answeredBy;
+
+  if (actor.isBot && !bot.access.groupTrigger.respondToBots) {
+    return `未允许响应 Bot 消息：${actor.id}`;
+  }
+
+  if (bot.access.admins.includes(actor.id)) {
+    return undefined;
+  }
+
+  if (record.conversationType === "direct") {
+    return bot.access.directUsers.includes(actor.id)
+      ? undefined
+      : `私聊用户不在白名单：${actor.id}`;
+  }
+
+  return bot.access.groups.includes(request.target.chatId)
+    ? undefined
+    : `群聊不在白名单：${request.target.chatId}`;
+}
+
+function kindLabel(kind: InteractionInput["kind"]): string {
+  switch (kind) {
+    case "confirm":
+      return "确认";
+    case "select":
+      return "选择";
+    case "text":
+      return "文字回答";
+  }
+}
+
+function stateText(state: InteractionRecord["state"]): string {
+  switch (state) {
+    case "answered":
+      return "处理";
+    case "cancelled":
+      return "取消";
+    case "expired":
+      return "过期";
+    case "pending":
+      return "等待";
+  }
+}
+
+function summaryText(input: InteractionInput, response: InteractionResponse): string {
+  switch (response.kind) {
+    case "confirm":
+      return response.approved ? "已记录：是" : "已记录：否";
+    case "select": {
+      const options = input.kind === "select" ? input.options : [];
+      const labels = response.optionIds.map(
+        (id) => options.find((option) => option.id === id)?.label ?? id,
+      );
+
+      return `已选择：${labels.join("、")}`;
+    }
+    case "text":
+      return `已记录：${response.text}`;
+    case "cancelled":
+      return "提问已取消";
+  }
 }

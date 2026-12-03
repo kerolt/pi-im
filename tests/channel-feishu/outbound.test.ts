@@ -63,7 +63,7 @@ describe("飞书出站转换", () => {
     expect(steps[0]?.replyTo).toBeUndefined();
   });
 
-  it("拒绝尚未支持的交互块", () => {
+  it("交互块转换为卡片", () => {
     const message: OutboundMessage = {
       target,
       blocks: [
@@ -76,7 +76,12 @@ describe("飞书出站转换", () => {
       ],
     };
 
-    expect(() => buildOutboundSendSteps(message)).toThrow("飞书交互块尚未支持");
+    const steps = buildOutboundSendSteps(message);
+    expect(steps[0]?.input).toMatchObject({
+      card: {
+        header: { title: { tag: "plain_text", content: "需要你回答" } },
+      },
+    });
   });
 
   it("拒绝渠道平台文件键", () => {
