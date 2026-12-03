@@ -1,15 +1,25 @@
 import { request } from "node:http";
 
-/** CLI 请求失败。携带退出码与可选的 HTTP 状态码。 */
+/** CLI 请求失败。携带退出码、可选的 HTTP 状态码与错误类别。 */
 export class CliError extends Error {
   readonly exitCode = 1;
   readonly status: number | undefined;
+  readonly code: "control_unavailable" | "response";
 
-  constructor(message: string, status?: number) {
+  constructor(
+    message: string,
+    options: { status?: number; code?: "control_unavailable" | "response" } = {},
+  ) {
     super(message);
     this.name = "CliError";
-    this.status = status;
+    this.status = options.status;
+    this.code = options.code ?? "response";
   }
+}
+
+/** 控制服务未运行，调用方可以改为读取磁盘配置。 */
+export function isControlUnavailable(error: unknown): boolean {
+  return error instanceof CliError && error.code === "control_unavailable";
 }
 
 export interface ControlRequestOptions {
@@ -57,13 +67,18 @@ export async function controlRequest<T>(
           try {
             body = text === "" ? undefined : JSON.parse(text);
           } catch {
-            reject(new CliError(`控制服务返回了非 JSON 响应（HTTP ${status}）`, status));
+            reject(
+              new CliError(`控制服务返回了非 JSON 响应（HTTP ${status}）`, {
+                status,
+                code: "response",
+              }),
+            );
             return;
           }
 
           if (status < 200 || status >= 300) {
             const message = errorMessageOf(body) ?? `控制请求失败（HTTP ${status}）`;
-            reject(new CliError(message, status));
+            reject(new CliError(message, { status, code: "response" }));
             return;
           }
 
@@ -73,7 +88,12 @@ export async function controlRequest<T>(
     );
 
     requestStream.on("error", (error) => {
-      reject(new CliError(`无法连接控制服务 ${socketPath}：${error.message}`));
+      const code = "code" in error ? error.code : undefined;
+      reject(
+        new CliError(`无法连接控制服务 ${socketPath}：${error.message}`, {
+          code: code === "ENOENT" || code === "ECONNREFUSED" ? "control_unavailable" : "response",
+        }),
+      );
     });
 
     if (payload !== undefined) {

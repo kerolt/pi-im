@@ -1,10 +1,20 @@
+import type { PiImPaths } from "../../core/config/paths.js";
 import type { PersonaPreset, PersonaSummary } from "../../core/control/types.js";
-import { controlRequest } from "../client.js";
+import { controlRequest, isControlUnavailable } from "../client.js";
 import { printJson } from "../io.js";
+import { getPersonaFromDisk, listPersonasFromDisk } from "../offline.js";
 import { type ControlCommandOptions, printFields } from "./common.js";
 
-export async function personaListCommand(options: ControlCommandOptions): Promise<void> {
-  const personas = await controlRequest<PersonaSummary[]>(options.socketPath, "/v1/personas");
+export interface PersonaListOptions extends ControlCommandOptions {
+  paths: PiImPaths;
+}
+
+/** 列出人格。控制服务未运行时读取磁盘配置。 */
+export async function personaListCommand(options: PersonaListOptions): Promise<void> {
+  const personas = await withFallback(
+    () => controlRequest<PersonaSummary[]>(options.socketPath, "/v1/personas"),
+    () => listPersonasFromDisk(options.paths),
+  );
 
   if (options.json) {
     printJson(options.io, personas);
@@ -21,14 +31,18 @@ export async function personaListCommand(options: ControlCommandOptions): Promis
   }
 }
 
-export interface PersonaShowOptions extends ControlCommandOptions {
+export interface PersonaShowOptions extends PersonaListOptions {
   id: string;
 }
 
 export async function personaShowCommand(options: PersonaShowOptions): Promise<void> {
-  const persona = await controlRequest<PersonaPreset>(
-    options.socketPath,
-    `/v1/personas/${encodeURIComponent(options.id)}`,
+  const persona = await withFallback(
+    () =>
+      controlRequest<PersonaPreset>(
+        options.socketPath,
+        `/v1/personas/${encodeURIComponent(options.id)}`,
+      ),
+    () => getPersonaFromDisk(options.paths, options.id),
   );
 
   if (options.json) {
@@ -45,4 +59,16 @@ export async function personaShowCommand(options: PersonaShowOptions): Promise<v
   ]);
   options.io.stdout("");
   options.io.stdout(persona.systemPrompt);
+}
+
+async function withFallback<T>(online: () => Promise<T>, offline: () => Promise<T>): Promise<T> {
+  try {
+    return await online();
+  } catch (error) {
+    if (!isControlUnavailable(error)) {
+      throw error;
+    }
+
+    return offline();
+  }
 }

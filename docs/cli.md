@@ -60,6 +60,22 @@ Bot 配置包含渠道、凭据引用、默认 PersonaPreset、模型、工作�
 
 Session 命令操作持久绑定，不直接修改 Pi 的会话内容。
 
+## 管理命令的输入与生效时机
+
+Bot 与 PersonaPreset 的写命令使用文件输入：
+
+| 命令 | 输入 |
+|---|---|
+| `pi-im bot add --file <json>` | 完整 Bot JSON |
+| `pi-im bot update <id> --file <json>` | 完整 Bot JSON，ID 必须与目标一致 |
+| `pi-im bot add/update --credentials <json>` | 该 Bot 的凭据字段对象 |
+| `pi-im persona create --file <md>` | Markdown Frontmatter |
+| `pi-im persona update <id> --file <md>` | Markdown Frontmatter，ID 必须与目标一致 |
+
+用文件提供凭据值。配置和人格以原子替换方式写入，同一 `im` 目录的写命令通过配置锁串行执行。进程异常退出后，配置锁可在过期时回收。空目录可以直接完成首次配置。
+
+写命令只修改持久配置，下一次 `pi-im run` 启动时生效。运行中的进程继续使用启动时的配置与人格快照。`list` 与 `show` 优先查询运行中的控制服务，仅当控制服务未运行时读取磁盘配置，因此可以在启动前完成首次配置与核验。
+
 ## 主动投递
 
 | 命令 | 作用 |

@@ -2,7 +2,7 @@
 
 `pi-im` 是独立的后台网关命令，通过 Pi SDK 管理会话，通过消息渠道适配器连接飞书。
 
-当前仓库已完成基础工程、公共契约、领域配置、配置与凭据加载、人格文件加载、SQLite 状态库、Pi SDK 会话运行时、网关入站与队列、控制接口与只读 CLI，以及飞书渠道与统一投递。交互卡片回答、systemd、配置写入与 Web 模块尚未实现。
+当前版本提供飞书消息接入、Pi 会话运行、统一投递和本机 CLI。可以通过 CLI 管理 Bot 和 Markdown 人格。
 
 ## 环境要求
 
@@ -199,7 +199,7 @@ Frontmatter 保存 `id`、`name` 和可选的 `description`，正文是人格系
 
 CLI 使用 Commander.js，包内提供 `pi-im` 命令：
 
-- `pi-im run`：加载配置、凭据、人格、状态库与 `PiRuntime`，创建网关并启动控制 Socket，收到 `SIGINT` 或 `SIGTERM` 后优雅关闭。当前不启动具体渠道。
+- `pi-im run`：加载配置、凭据、人格、状态库与 `PiRuntime`，创建网关并启动控制 Socket，收到 `SIGINT` 或 `SIGTERM` 后优雅关闭。
 - `pi-im status`：查看网关状态。
 - `pi-im doctor`：检查配置文件、凭据权限、人格引用、凭据引用、数据库与 Pi 运行时。
 - `pi-im bot list | show <id>`。
@@ -207,6 +207,25 @@ CLI 使用 Commander.js，包内提供 `pi-im` 命令：
 - `pi-im session list | show <id>`。
 
 所有命令支持 `--json`；错误写入标准错误并返回非零退出码。CLI 通过 `socketPath` 访问控制服务，不开放 TCP 端口。控制接口与应用服务分离，后续 Web 传输可以复用同一组方法。
+
+### Bot 与人格管理
+
+| 命令 | 作用 |
+|---|---|
+| `pi-im bot add --file <json> [--credentials <json>]` | 新增 Bot |
+| `pi-im bot update <id> --file <json> [--credentials <json>]` | 用完整定义覆盖 Bot |
+| `pi-im bot remove <id>` | 删除 Bot 配置 |
+| `pi-im persona create --file <md>` | 创建 PersonaPreset |
+| `pi-im persona update <id> --file <md>` | 用完整定义覆盖 PersonaPreset |
+| `pi-im persona remove <id>` | 删除 PersonaPreset |
+
+Bot 输入是完整 Bot JSON，PersonaPreset 输入是 Markdown Frontmatter 文件；两种输入都用现有 TypeBox 校验。`bot update` 要求定义中的 ID 与目标一致；`persona update` 要求 Frontmatter ID 一致。输入文件可以使用任意文件名，写入持久目录时统一按校验后的 ID 命名。
+
+凭据只从独立 JSON 文件读入，不使用命令行参数，不会出现在进程列表或输出中。`--credentials` 文件可以是字段对象，也可以是包含单个引用的 `credentials.json` 结构；未提供时使用 `credentials.json` 中已有的引用。写入后文件保持 `0600`。删除 Bot 只删除配置，保留凭据与历史会话。删除仍被 Bot 引用的人格会被拒绝。
+
+空目录可以直接完成首次配置。CLI 校验配置后，用同目录的临时文件原子替换目标。多个 CLI 进程通过配置锁串行写入。进程异常退出后，配置锁可在过期时回收。
+
+修改写入持久配置，由下一次 `pi-im run` 加载生效；运行中的进程继续使用启动时的配置快照。`bot list/show` 与 `persona list/show` 优先通过 Unix Socket 查询运行中的进程，只有确认控制服务未运行时才读取磁盘配置，因此首次配置与启动前核验都可以离线完成。
 
 ## 构建
 

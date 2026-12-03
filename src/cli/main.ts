@@ -1,0 +1,303 @@
+import { Command } from "commander";
+import { resolvePiImPaths } from "../core/config/paths.js";
+import { controlSocketPath } from "../core/control/paths.js";
+import { botListCommand, botShowCommand } from "./commands/bot.js";
+import {
+  botAddCommand,
+  botRemoveCommand,
+  botUpdateCommand,
+  personaCreateCommand,
+  personaRemoveCommand,
+  personaUpdateCommand,
+} from "./commands/manage.js";
+import { personaListCommand, personaShowCommand } from "./commands/persona.js";
+import { runCommand } from "./commands/run.js";
+import { sessionListCommand, sessionShowCommand } from "./commands/session.js";
+import { statusCommand } from "./commands/status.js";
+import { doctorCommand } from "./doctor.js";
+import { type CliIo, systemIo } from "./io.js";
+
+export const CLI_VERSION = "0.1.0";
+
+interface CommonOptions {
+  json?: boolean;
+  agentDir?: string;
+  file?: string;
+  credentials?: string;
+}
+
+/**
+ * 运行 CLI。返回进程退出码，便于测试直接调用真实命令路径。
+ * 参数与默认的 `process.argv` 分开，避免测试继承当前进程参数。
+ */
+export async function runCli(argv: readonly string[], io: CliIo = systemIo): Promise<number> {
+  let exitCode = 0;
+
+  try {
+    await createProgram(io, (code) => {
+      exitCode = code;
+    }).parseAsync([...argv]);
+  } catch (error) {
+    io.stderr(error instanceof Error ? error.message : String(error));
+    return 1;
+  }
+
+  return exitCode;
+}
+
+function createProgram(io: CliIo, setExitCode: (code: number) => void): Command {
+  const program = new Command();
+
+  program
+    .name("pi-im")
+    .description("Pi IM 网关与控制命令")
+    .version(CLI_VERSION)
+    .option("--agent-dir <dir>", "覆盖 PI_CODING_AGENT_DIR");
+
+  program
+    .command("run")
+    .description("前台运行网关")
+    .option("--agent-dir <dir>", "覆盖 PI_CODING_AGENT_DIR")
+    .option("--json", "JSON 输出")
+    .action(async (options: CommonOptions) => {
+      const resolvedAgentDir = agentDir(program, options.agentDir);
+
+      await runCommand({
+        ...(resolvedAgentDir === undefined ? {} : { agentDir: resolvedAgentDir }),
+        json: options.json ?? false,
+        io,
+      });
+    });
+
+  program
+    .command("status")
+    .description("查看网关状态")
+    .option("--json", "JSON 输出")
+    .action(async (options: CommonOptions) => {
+      await statusCommand({
+        socketPath: currentSocketPath(agentDir(program, options.agentDir)),
+        json: options.json ?? false,
+        io,
+      });
+    });
+
+  program
+    .command("doctor")
+    .description("检查配置、凭据、数据库与运行时")
+    .option("--json", "JSON 输出")
+    .action(async (options: CommonOptions) => {
+      const code = await doctorCommand({
+        paths: resolvePiImPaths(envFor(agentDir(program, options.agentDir))),
+        json: options.json ?? false,
+        io,
+      });
+
+      setExitCode(code);
+    });
+
+  const bot = program.command("bot").description("机器人管理");
+
+  bot
+    .command("list")
+    .description("列出机器人")
+    .option("--json", "JSON 输出")
+    .action(async (options: CommonOptions) => {
+      await botListCommand({
+        paths: resolvePiImPaths(envFor(agentDir(program, options.agentDir))),
+        socketPath: currentSocketPath(agentDir(program, options.agentDir)),
+        json: options.json ?? false,
+        io,
+      });
+    });
+
+  bot
+    .command("show")
+    .argument("<id>", "Bot ID")
+    .description("查看机器人配置")
+    .option("--json", "JSON 输出")
+    .action(async (id: string, options: CommonOptions) => {
+      await botShowCommand({
+        id,
+        paths: resolvePiImPaths(envFor(agentDir(program, options.agentDir))),
+        socketPath: currentSocketPath(agentDir(program, options.agentDir)),
+        json: options.json ?? false,
+        io,
+      });
+    });
+
+  bot
+    .command("add")
+    .description("添加机器人")
+    .requiredOption("--file <path>", "Bot 定义 JSON 文件")
+    .option("--credentials <path>", "该 Bot 的凭据 JSON 文件")
+    .option("--json", "JSON 输出")
+    .action(async (options: CommonOptions) => {
+      await botAddCommand({
+        paths: resolvePiImPaths(envFor(agentDir(program, options.agentDir))),
+        file: requireOption(options.file, "--file"),
+        ...(options.credentials === undefined ? {} : { credentials: options.credentials }),
+        json: options.json ?? false,
+        io,
+      });
+    });
+
+  bot
+    .command("update")
+    .argument("<id>", "Bot ID")
+    .description("修改机器人配置")
+    .requiredOption("--file <path>", "完整 Bot 定义 JSON 文件")
+    .option("--credentials <path>", "该 Bot 的凭据 JSON 文件")
+    .option("--json", "JSON 输出")
+    .action(async (id: string, options: CommonOptions) => {
+      await botUpdateCommand({
+        id,
+        paths: resolvePiImPaths(envFor(agentDir(program, options.agentDir))),
+        file: requireOption(options.file, "--file"),
+        ...(options.credentials === undefined ? {} : { credentials: options.credentials }),
+        json: options.json ?? false,
+        io,
+      });
+    });
+
+  bot
+    .command("remove")
+    .argument("<id>", "Bot ID")
+    .description("移除机器人配置")
+    .option("--json", "JSON 输出")
+    .action(async (id: string, options: CommonOptions) => {
+      await botRemoveCommand({
+        id,
+        paths: resolvePiImPaths(envFor(agentDir(program, options.agentDir))),
+        json: options.json ?? false,
+        io,
+      });
+    });
+
+  const persona = program.command("persona").description("人格管理");
+
+  persona
+    .command("list")
+    .description("列出 PersonaPreset")
+    .option("--json", "JSON 输出")
+    .action(async (options: CommonOptions) => {
+      await personaListCommand({
+        paths: resolvePiImPaths(envFor(agentDir(program, options.agentDir))),
+        socketPath: currentSocketPath(agentDir(program, options.agentDir)),
+        json: options.json ?? false,
+        io,
+      });
+    });
+
+  persona
+    .command("show")
+    .argument("<id>", "PersonaPreset ID")
+    .description("查看 PersonaPreset")
+    .option("--json", "JSON 输出")
+    .action(async (id: string, options: CommonOptions) => {
+      await personaShowCommand({
+        id,
+        paths: resolvePiImPaths(envFor(agentDir(program, options.agentDir))),
+        socketPath: currentSocketPath(agentDir(program, options.agentDir)),
+        json: options.json ?? false,
+        io,
+      });
+    });
+
+  persona
+    .command("create")
+    .description("创建 PersonaPreset")
+    .requiredOption("--file <path>", "人格 Markdown 文件")
+    .option("--json", "JSON 输出")
+    .action(async (options: CommonOptions) => {
+      await personaCreateCommand({
+        paths: resolvePiImPaths(envFor(agentDir(program, options.agentDir))),
+        file: requireOption(options.file, "--file"),
+        json: options.json ?? false,
+        io,
+      });
+    });
+
+  persona
+    .command("update")
+    .argument("<id>", "PersonaPreset ID")
+    .description("修改 PersonaPreset")
+    .requiredOption("--file <path>", "人格 Markdown 文件")
+    .option("--json", "JSON 输出")
+    .action(async (id: string, options: CommonOptions) => {
+      await personaUpdateCommand({
+        id,
+        paths: resolvePiImPaths(envFor(agentDir(program, options.agentDir))),
+        file: requireOption(options.file, "--file"),
+        json: options.json ?? false,
+        io,
+      });
+    });
+
+  persona
+    .command("remove")
+    .argument("<id>", "PersonaPreset ID")
+    .description("删除 PersonaPreset")
+    .option("--json", "JSON 输出")
+    .action(async (id: string, options: CommonOptions) => {
+      await personaRemoveCommand({
+        id,
+        paths: resolvePiImPaths(envFor(agentDir(program, options.agentDir))),
+        json: options.json ?? false,
+        io,
+      });
+    });
+
+  const session = program.command("session").description("会话绑定");
+
+  session
+    .command("list")
+    .description("列出会话绑定")
+    .option("--json", "JSON 输出")
+    .action(async (options: CommonOptions) => {
+      await sessionListCommand({
+        socketPath: currentSocketPath(agentDir(program, options.agentDir)),
+        json: options.json ?? false,
+        io,
+      });
+    });
+
+  session
+    .command("show")
+    .argument("<id>", "投递目标键")
+    .description("查看会话绑定")
+    .option("--json", "JSON 输出")
+    .action(async (id: string, options: CommonOptions) => {
+      await sessionShowCommand({
+        id,
+        socketPath: currentSocketPath(agentDir(program, options.agentDir)),
+        json: options.json ?? false,
+        io,
+      });
+    });
+
+  return program;
+}
+
+function agentDir(program: Command, local: string | undefined): string | undefined {
+  const global = program.opts<{ agentDir?: string }>().agentDir;
+
+  return local ?? global;
+}
+
+function envFor(agentDirValue: string | undefined): NodeJS.ProcessEnv {
+  return agentDirValue === undefined
+    ? process.env
+    : { ...process.env, PI_CODING_AGENT_DIR: agentDirValue };
+}
+
+function currentSocketPath(agentDirValue: string | undefined): string {
+  return controlSocketPath(resolvePiImPaths(envFor(agentDirValue)).imDir);
+}
+
+function requireOption(value: string | undefined, name: string): string {
+  if (value === undefined) {
+    throw new Error(`缺少参数 ${name}`);
+  }
+
+  return value;
+}

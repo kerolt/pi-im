@@ -66,18 +66,29 @@ describe("CLI 只读命令", () => {
   it("bot list 与 bot show 输出 JSON", async () => {
     const { io, stdout } = captureIo();
 
-    await botListCommand({ socketPath: runtime.socketPath, json: true, io });
+    await botListCommand({ paths: fixture.paths, socketPath: runtime.socketPath, json: true, io });
     expect(JSON.parse(stdout.join("\n"))).toHaveLength(1);
 
     stdout.length = 0;
-    await botShowCommand({ id: "support-bot", socketPath: runtime.socketPath, json: true, io });
+    await botShowCommand({
+      id: "support-bot",
+      paths: fixture.paths,
+      socketPath: runtime.socketPath,
+      json: true,
+      io,
+    });
     expect(JSON.parse(stdout.join("\n"))).toMatchObject({ id: "support-bot" });
   });
 
   it("persona list 与 persona show 输出 JSON", async () => {
     const { io, stdout } = captureIo();
 
-    await personaListCommand({ socketPath: runtime.socketPath, json: true, io });
+    await personaListCommand({
+      paths: fixture.paths,
+      socketPath: runtime.socketPath,
+      json: true,
+      io,
+    });
     expect(JSON.parse(stdout.join("\n"))).toEqual([
       { id: "support-engineer", name: "支持工程师", description: "回答构建问题" },
     ]);
@@ -85,6 +96,7 @@ describe("CLI 只读命令", () => {
     stdout.length = 0;
     await personaShowCommand({
       id: "support-engineer",
+      paths: fixture.paths,
       socketPath: runtime.socketPath,
       json: true,
       io,
