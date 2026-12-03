@@ -1,7 +1,13 @@
-import { Command } from "commander";
+import { Command, CommanderError } from "commander";
 import { resolvePiImPaths } from "../core/config/paths.js";
 import { controlSocketPath } from "../core/control/paths.js";
-import { botListCommand, botShowCommand } from "./commands/bot.js";
+import {
+  botConnectCommand,
+  botDisconnectCommand,
+  botListCommand,
+  botShowCommand,
+  botTestCommand,
+} from "./commands/bot.js";
 import {
   botAddCommand,
   botRemoveCommand,
@@ -54,6 +60,16 @@ export async function runCli(argv: readonly string[], io: CliIo = systemIo): Pro
       exitCode = code;
     }).parseAsync([...argv]);
   } catch (error) {
+    if (error instanceof CommanderError) {
+      // help 与 version 已由 commander 直接输出，按它的退出码返回。
+      if (error.code === "commander.helpDisplayed" || error.code === "commander.version") {
+        return error.exitCode;
+      }
+
+      io.stderr(error.message);
+      return error.exitCode === 0 ? 1 : error.exitCode;
+    }
+
     io.stderr(error instanceof Error ? error.message : String(error));
     return 1;
   }
@@ -63,6 +79,9 @@ export async function runCli(argv: readonly string[], io: CliIo = systemIo): Pro
 
 function createProgram(io: CliIo, setExitCode: (code: number) => void): Command {
   const program = new Command();
+
+  // 不直接退出进程，错误交给 runCli 转换为退出码。
+  program.exitOverride();
 
   program
     .name("pi-im")
@@ -289,6 +308,48 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
       await botRemoveCommand({
         id,
         paths: resolvePiImPaths(envFor(agentDir(program, options.agentDir))),
+        json: options.json ?? false,
+        io,
+      });
+    });
+
+  bot
+    .command("connect")
+    .argument("<id>", "Bot ID")
+    .description("运行期连接 Bot 渠道")
+    .option("--json", "JSON 输出")
+    .action(async (id: string, options: CommonOptions) => {
+      await botConnectCommand({
+        id,
+        socketPath: currentSocketPath(agentDir(program, options.agentDir)),
+        json: options.json ?? false,
+        io,
+      });
+    });
+
+  bot
+    .command("disconnect")
+    .argument("<id>", "Bot ID")
+    .description("运行期断开 Bot 渠道")
+    .option("--json", "JSON 输出")
+    .action(async (id: string, options: CommonOptions) => {
+      await botDisconnectCommand({
+        id,
+        socketPath: currentSocketPath(agentDir(program, options.agentDir)),
+        json: options.json ?? false,
+        io,
+      });
+    });
+
+  bot
+    .command("test")
+    .argument("<id>", "Bot ID")
+    .description("用真实凭据与网络检查 Bot 连接")
+    .option("--json", "JSON 输出")
+    .action(async (id: string, options: CommonOptions) => {
+      await botTestCommand({
+        id,
+        socketPath: currentSocketPath(agentDir(program, options.agentDir)),
         json: options.json ?? false,
         io,
       });

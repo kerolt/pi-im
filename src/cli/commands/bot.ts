@@ -1,6 +1,8 @@
+import type { ChannelRuntimeStatus } from "../../core/channel/manager.js";
 import type { PiImPaths } from "../../core/config/paths.js";
+import type { ChannelProbeResult } from "../../core/contracts/channel.js";
 import type { BotDetail, BotSummary } from "../../core/control/types.js";
-import { controlRequest, isControlUnavailable } from "../client.js";
+import { CliError, controlRequest, isControlUnavailable } from "../client.js";
 import { printJson } from "../io.js";
 import { getBotFromDisk, listBotsFromDisk } from "../offline.js";
 import { type ControlCommandOptions, printFields } from "./common.js";
@@ -64,6 +66,81 @@ export async function botShowCommand(options: BotShowOptions): Promise<void> {
     ["工作区", bot.workspace],
     ["忙碌策略", bot.busyStrategy],
     ["模型", bot.model === undefined ? "Pi 默认" : `${bot.model.provider}/${bot.model.id}`],
+  ]);
+}
+
+export interface BotConnectOptions extends ControlCommandOptions {
+  id: string;
+}
+
+/** 运行期连接 Bot 渠道；控制服务未运行时直接报错。 */
+export async function botConnectCommand(options: BotConnectOptions): Promise<void> {
+  const status = await channelRequest<ChannelRuntimeStatus>(
+    options,
+    `/v1/bots/${encodeURIComponent(options.id)}/connect`,
+  );
+
+  printStatus(options, "已连接", status);
+}
+
+/** 运行期断开 Bot 渠道。 */
+export async function botDisconnectCommand(options: BotConnectOptions): Promise<void> {
+  const status = await channelRequest<ChannelRuntimeStatus>(
+    options,
+    `/v1/bots/${encodeURIComponent(options.id)}/disconnect`,
+  );
+
+  printStatus(options, "已断开", status);
+}
+
+/** 用真实凭据与网络检查 Bot；失败时抛出带平台原因的错误。 */
+export async function botTestCommand(options: BotConnectOptions): Promise<void> {
+  const result = await channelRequest<ChannelProbeResult>(
+    options,
+    `/v1/bots/${encodeURIComponent(options.id)}/test`,
+  );
+
+  if (options.json) {
+    printJson(options.io, result);
+    return;
+  }
+
+  options.io.stdout(`自检结果：${result.ok ? "可用" : "不可用"}`);
+  options.io.stdout(`详情：${result.detail}`);
+}
+
+async function channelRequest<T>(options: ControlCommandOptions, path: string): Promise<T> {
+  try {
+    return await controlRequest<T>(options.socketPath, path, { method: "POST", body: {} });
+  } catch (error) {
+    if (isControlUnavailable(error)) {
+      throw new CliError(
+        `控制服务未运行（${options.socketPath}），请先启动服务：pi-im start 或 pi-im run`,
+        { code: "control_unavailable" },
+      );
+    }
+
+    throw error;
+  }
+}
+
+function printStatus(
+  options: ControlCommandOptions,
+  headline: string,
+  status: ChannelRuntimeStatus,
+): void {
+  if (options.json) {
+    printJson(options.io, status);
+    return;
+  }
+
+  options.io.stdout(headline);
+  printFields(options.io, [
+    ["Bot", status.botId],
+    ["渠道", status.channel],
+    ["状态", status.state],
+    ["详情", status.detail],
+    ["更新时间", status.updatedAt],
   ]);
 }
 

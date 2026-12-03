@@ -203,6 +203,7 @@ CLI 使用 Commander.js，包内提供 `pi-im` 命令：
 - `pi-im status`：查看网关状态。
 - `pi-im doctor`：检查配置文件、凭据权限、人格引用、凭据引用、数据库与 Pi 运行时。
 - `pi-im bot list | show <id>`。
+- `pi-im bot connect | disconnect | test <id>`：不重启进程地连接或断开指定 Bot 的渠道，或用最小权限接口检查凭据与网络；均通过控制服务执行，失败按 404/409/502 区分。
 - `pi-im persona list | show <id>`。
 - `pi-im session list | show <id>`。
 - `pi-im session bind | unbind`：把聊天绑定到已有 Pi 会话文件或解除绑定，通过控制服务执行；绑定后人格按 Bot 当前默认人格写入快照，同一会话文件不能被两个聊天共用。

@@ -16,6 +16,7 @@ import type {
   ChannelCapabilities,
   ChannelConnectionState,
   ChannelCredentials,
+  ChannelProbeResult,
   ChannelStatus,
   ChannelStreamController,
   ChannelStreamProducer,
@@ -127,6 +128,16 @@ export class FeishuChannelAdapter implements ChannelAdapter {
     this.#unsubscribe = undefined;
     await this.#transport.disconnect();
     this.#state = "disconnected";
+  }
+
+  /** 用最小权限接口读取机器人自身信息，不要求已连接。 */
+  async probe(): Promise<ChannelProbeResult> {
+    const info = await this.#transport.probeBot();
+
+    return {
+      ok: true,
+      detail: `机器人 ${info.openId}${info.name === undefined ? "" : `（${info.name}）`}`,
+    };
   }
 
   /**

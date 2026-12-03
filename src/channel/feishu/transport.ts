@@ -29,6 +29,12 @@ export interface FeishuMessageSender {
   senderType?: string;
 }
 
+/** 机器人自身信息，用于自检结果展示。 */
+export interface FeishuBotInfo {
+  openId: string;
+  name?: string;
+}
+
 /**
  * 飞书传输层边界。生产环境始终包装官方 `LarkChannel`，
  * 测试不注入替代实现。
@@ -51,6 +57,8 @@ export interface FeishuTransport {
   updateCard(messageId: string, card: object): Promise<void>;
   /** 当前 Bot 的 open_id，来自 SDK 连接后的机器人身份。 */
   botOpenId(): string | undefined;
+  /** 用最小权限接口读取机器人自身信息，校验凭据与网络。 */
+  probeBot(): Promise<FeishuBotInfo>;
   connectionState?(): string | undefined;
 }
 
@@ -100,7 +108,43 @@ export function wrapLarkChannel(channel: LarkChannel): FeishuTransport {
           };
     },
     botOpenId: () => channel.botIdentity?.openId,
+    probeBot: async () => {
+      const response = await channel.rawClient.request<{
+        code?: number;
+        msg?: string;
+        bot?: { open_id?: string; app_name?: string };
+      }>({ url: "/open-apis/bot/v3/info", method: "GET" });
+      const body = unwrapResponse(response);
+
+      if (body.code !== 0) {
+        throw new Error(`飞书返回 ${body.code}：${body.msg ?? "未知错误"}`);
+      }
+
+      const openId = body.bot?.open_id;
+
+      if (openId === undefined || openId === "") {
+        throw new Error("飞书未返回机器人 open_id");
+      }
+
+      return {
+        openId,
+        ...(body.bot?.app_name === undefined ? {} : { name: body.bot.app_name }),
+      };
+    },
     updateCard: (messageId, card) => channel.updateCard(messageId, card),
     connectionState: () => channel.getConnectionStatus()?.state,
   };
+}
+
+/** HTTP 客户端可能直接返回响应体，也可能包在 `data` 中。 */
+function unwrapResponse<T>(response: T | { data?: T }): T {
+  if (typeof response === "object" && response !== null && "data" in response) {
+    const data = (response as { data?: T }).data;
+
+    if (data !== undefined) {
+      return data;
+    }
+  }
+
+  return response as T;
 }

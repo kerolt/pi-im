@@ -1,6 +1,8 @@
-import type { ChannelManager } from "../channel/manager.js";
+import { ChannelError, type ChannelErrorKind } from "../channel/errors.js";
+import type { ChannelManager, ChannelRuntimeStatus } from "../channel/manager.js";
 import type { ResolvedCredentials } from "../config/credentials.js";
 import type { PiImConfig } from "../config/schema.js";
+import type { ChannelProbeResult } from "../contracts/channel.js";
 import { assertOutboundSupported } from "../contracts/channel.js";
 import type { DeliveryReceipt } from "../contracts/delivery.js";
 import type { Bot } from "../domain/bot.js";
@@ -84,6 +86,21 @@ export class ControlService {
 
   listBots(): BotSummary[] {
     return this.#config.bots.map((bot) => botSummary(bot, this.#credentials));
+  }
+
+  /** 运行期连接一个 Bot 的渠道。 */
+  async connectBot(id: string): Promise<ChannelRuntimeStatus> {
+    return this.#channelCall(() => this.#requireChannelManager().connect(id));
+  }
+
+  /** 断开一个 Bot 的渠道；未连接时幂等返回未连接状态。 */
+  async disconnectBot(id: string): Promise<ChannelRuntimeStatus> {
+    return this.#channelCall(() => this.#requireChannelManager().disconnect(id));
+  }
+
+  /** 用真实凭据与网络检查 Bot 连接，失败返回 502。 */
+  async testBot(id: string): Promise<ChannelProbeResult> {
+    return this.#channelCall(() => this.#requireChannelManager().probe(id));
   }
 
   getBot(id: string): BotDetail {
@@ -221,6 +238,27 @@ export class ControlService {
   #channels(): ChannelStatus[] {
     return this.#channelManager?.statuses() ?? [];
   }
+
+  #requireChannelManager(): ChannelManager {
+    if (this.#channelManager === undefined) {
+      throw new ControlError(409, "渠道管理器未启动");
+    }
+
+    return this.#channelManager;
+  }
+
+  /** 渠道层的业务错误按类别映射为 HTTP 状态。 */
+  async #channelCall<T>(work: () => Promise<T>): Promise<T> {
+    try {
+      return await work();
+    } catch (error) {
+      if (error instanceof ChannelError) {
+        throw new ControlError(channelStatusOf(error.kind), error.message);
+      }
+
+      throw error;
+    }
+  }
 }
 
 function botSummary(bot: Bot, credentials: ResolvedCredentials): BotSummary {
@@ -241,4 +279,16 @@ function receiptMessage(receipt: DeliveryReceipt): string {
   const prefix = receipt.status === "unknown" ? "投递结果未知" : "投递失败";
 
   return detail === undefined ? prefix : `${prefix}：${detail}`;
+}
+
+/** 渠道错误类别到 HTTP 状态的映射。 */
+function channelStatusOf(kind: ChannelErrorKind): number {
+  switch (kind) {
+    case "not_found":
+      return 404;
+    case "conflict":
+      return 409;
+    case "upstream":
+      return 502;
+  }
 }

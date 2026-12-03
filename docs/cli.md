@@ -67,11 +67,19 @@ Pi 扩展的 `ctx.ui.select`、`ctx.ui.confirm` 与 `ctx.ui.input` 会转成聊�
 | `pi-im bot add` | 添加机器人 |
 | `pi-im bot remove <id>` | 移除机器人 |
 | `pi-im bot update <id>` | 修改模型、工作区、人格和访问策略 |
-| `pi-im bot connect <id>` | 连接机器人 |
-| `pi-im bot disconnect <id>` | 断开机器人 |
-| `pi-im bot test <id>` | 测试凭据、权限和消息路由 |
+| `pi-im bot connect <id>` | 运行期连接该 Bot 的渠道 |
+| `pi-im bot disconnect <id>` | 运行期断开该 Bot 的渠道 |
+| `pi-im bot test <id>` | 用真实凭据与网络检查连接 |
 
 Bot 配置包含渠道、凭据引用、默认 PersonaPreset、模型、工作区、访问策略和忙碌策略。
+
+`bot connect / disconnect / test` 都只通过控制服务执行，控制服务未运行时直接报错并提示先启动服务。
+
+`connect` 在已连接时返回当前状态，不重复创建适配器；`disconnect` 在未连接时幂等返回未连接状态，不应影响其他 Bot。两者返回 `{ botId, state, detail?, updatedAt }`，`/v1/status` 与 `pi-im status` 的渠道列表随连接状态变化。
+
+错误分类：Bot 不存在 404；Bot 停用、渠道工厂未注册、缺少凭据 409；平台调用失败 502。`bot test` 使用最小权限接口（读取机器人自身信息）做一次真实调用，成功返回 `{ ok: true, detail }`；失败作为 502 返回平台错误码与说明，CLI 退出码非零。
+
+运行期连接不修改 `config.json`：重启后回到启动时的启用状态；需要永久变更时使用 `bot update`。
 
 ## PersonaPreset
 

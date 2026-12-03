@@ -197,6 +197,21 @@ export class ControlServer {
         return service.unbindSession(body);
       }
 
+      const connectBotId = matchPath(path, /^\/v1\/bots\/([^/]+)\/connect$/);
+      if (connectBotId !== undefined) {
+        return service.connectBot(connectBotId);
+      }
+
+      const disconnectBotId = matchPath(path, /^\/v1\/bots\/([^/]+)\/disconnect$/);
+      if (disconnectBotId !== undefined) {
+        return service.disconnectBot(disconnectBotId);
+      }
+
+      const testBotId = matchPath(path, /^\/v1\/bots\/([^/]+)\/test$/);
+      if (testBotId !== undefined) {
+        return service.testBot(testBotId);
+      }
+
       const turnId = matchPath(path, /^\/v1\/turns\/unknown\/([^/]+)\/resolve$/);
 
       if (turnId !== undefined) {

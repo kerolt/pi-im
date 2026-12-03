@@ -92,6 +92,12 @@ export interface StreamDeliveryOptions {
   replyInThread?: boolean;
 }
 
+/** 渠道自检结果。 */
+export interface ChannelProbeResult {
+  ok: boolean;
+  detail: string;
+}
+
 /**
  * 消息渠道适配器。每个适配器对应一个 Bot 连接，
  * 负责平台协议与统一消息模型之间的双向转换。
@@ -111,6 +117,11 @@ export interface ChannelAdapter {
   ): Promise<DeliveryReceipt>;
   /** 流式更新已经发出的消息；渠道不支持流式时可以不实现。 */
   update?(update: DeliveryUpdate): Promise<DeliveryReceipt>;
+  /**
+   * 用真实凭据做一次最小权限的平台调用，不要求适配器已经连接。
+   * 失败时抛出带平台错误码与说明的错误。
+   */
+  probe?(): Promise<ChannelProbeResult>;
 }
 
 /** 静态渠道注册表中的工厂。 */
