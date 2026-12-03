@@ -93,11 +93,28 @@ describe("evaluateAccess", () => {
     });
   });
 
-  it("允许响应机器人消息时放行", () => {
+  it("允许响应机器人消息时仍检查私聊白名单", () => {
     const allowBots = {
       ...bot,
       access: {
         ...bot.access,
+        groupTrigger: { requireMention: true, respondToBots: true },
+      },
+    };
+
+    expect(evaluateAccess(allowBots, inbound({ senderId: "bot_other", isBot: true }))).toEqual({
+      allowed: false,
+      reason: "sender_not_allowed",
+      detail: "私聊用户不在白名单：bot_other",
+    });
+  });
+
+  it("白名单中的机器人发送者允许", () => {
+    const allowBots = {
+      ...bot,
+      access: {
+        ...bot.access,
+        directUsers: [...bot.access.directUsers, "bot_other"],
         groupTrigger: { requireMention: true, respondToBots: true },
       },
     };

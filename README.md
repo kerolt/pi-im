@@ -122,7 +122,7 @@ Frontmatter 保存 `id`、`name` 和可选的 `description`，正文是人格系
 
 运行时直接使用 `@earendil-works/pi-coding-agent` 1.7.0。`PiRuntime` 在整个进程内共享一个 `ModelRuntime`，每个聊天通过 `openSession()` 创建独立的 `AgentSession`。
 
-会话文件保存在 `<agentDir>/im/sessions`：新建时由 `SessionManager` 生成文件，恢复时传入 `sessionFile` 重新打开同一会话。Bot 的 `model` 省略时使用 Pi 默认模型，指定时按 `provider` 与 `id` 解析，模型不可用直接报错。
+会话文件保存在 `<agentDir>/im/sessions`：新建时由 `SessionManager` 生成文件，恢复时传入 `sessionFile` 重新打开同一会话。Bot 的 `model` 省略时使用 Pi 默认模型，指定时按 `provider` 与 `id` 解析，模型不可用直接报错；该配置只作为新会话的默认模型，恢复会话时使用会话内保存的模型。
 
 资源加载通过 `DefaultResourceLoader` 完成：
 
@@ -142,13 +142,13 @@ Frontmatter 保存 `id`、`name` 和可选的 `description`，正文是人格系
 
 入站消息先经过 `InboundService` 校验：Bot 是否存在并启用、发送者是否在白名单、群聊是否在白名单、命令是否在允许列表、机器人消息是否允许，以及群聊是否 @机器人 或直接回复。业务拒绝返回 `accepted: false`，适配器错误仍由 Schema 校验抛出。同一 `(botId, eventId)` 只能接受一次，重复事件同样返回未接受。
 
-入站图片必须使用 `localPath` 并提供 `mimeType`，网关读取文件为 Base64 后作为 `RuntimeImage` 交给运行时；文件内容以本地路径写入模型输入文本。接受后的完整 `InboundMessage` 先写入 `turns.payload_json` 并入队（迁移 3），重启后可直接恢复 queued 任务。
+入站图片必须使用 `localPath` 并提供 `mimeType`，网关读取文件为 Base64 后作为 `RuntimeImage` 交给运行时；文件内容以本地路径写入模型输入文本。输入准备在会话路由之前完成，缺失图片等错误不会创建空会话绑定。接受后的完整 `InboundMessage` 先写入 `turns.payload_json` 并入队（迁移 3），重启后可直接恢复 queued 任务。
 
 `SessionRouter` 按 `deliveryTargetKey` 查找绑定：首次创建 Session 时写入 `session_file` 与完整 PersonaPreset 定义（`persona_definition`），之后按绑定恢复同一 Session。旧绑定没有完整定义时，用 `persona_id` 与 `persona_snapshot` 构造兼容人格。
 
 `TurnScheduler` 按全局 `runtime.maxConcurrentTurns` 限制并行数量：同一目标键串行执行，存在 `running` 或 `unknown` 时不领取后续任务。`unknown` 必须调用 `resolveUnknown(id, "retry" | "discard")` 显式处理，`retry` 放回队列，`discard` 标记取消。启动时 `Gateway.start()` 恢复状态库（`running` 标记 `unknown`）并把 queued 任务交回调度器。
 
-网关输出 `GatewayEvent`：`turn_started`、附带 `turnId` 与 `targetKey` 的 `turn_event`，以及 `turn_finished`。成功、失败与取消分别写入对应 Turn 终态。启动时校验每个 Bot 的 `personaId` 与 `credentialRef` 均存在，缺失直接拒绝启动。
+网关输出 `GatewayEvent`：`turn_started`、附带 `turnId` 与 `targetKey` 的 `turn_event`，以及 `turn_finished`。终端状态写入集中在唯一出口，状态库写入失败向上抛出；成功、失败与取消分别写入对应 Turn 终态。启动时校验每个 Bot 的 `personaId` 与 `credentialRef` 均存在，缺失直接拒绝启动。
 
 网关测试使用真实 SQLite、真实 `PiRuntime` 与真实 input handler 扩展，不发起模型网络请求。
 

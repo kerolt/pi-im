@@ -26,7 +26,7 @@ export function evaluateAccess(bot: Bot, message: InboundMessage): AccessDecisio
   }
 
   if (message.conversation.type === "direct") {
-    if (!isAdmin && !message.sender.isBot && !bot.access.directUsers.includes(senderId)) {
+    if (!isAdmin && !bot.access.directUsers.includes(senderId)) {
       return reject("sender_not_allowed", `私聊用户不在白名单：${senderId}`);
     }
   } else {

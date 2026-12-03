@@ -93,7 +93,12 @@ export class PiRuntime {
       options.sessionFile === undefined
         ? SessionManager.create(workspace, this.sessionDir)
         : SessionManager.open(resolve(options.sessionFile), this.sessionDir);
-    const model = bot.model === undefined ? undefined : this.requireModel(bot.model);
+    // Bot.model 只作为新会话的默认值。恢复已有会话时把模型留给 Pi
+    // 从会话记录中恢复，避免覆盖会话内切换过的模型。
+    const model =
+      options.sessionFile === undefined && bot.model !== undefined
+        ? this.requireModel(bot.model)
+        : undefined;
 
     const sessionOptions: CreateAgentSessionOptions = {
       cwd: workspace,

@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import type { PersonaPreset } from "../../src/core/domain/persona.js";
 import { GatewayError } from "../../src/core/gateway/errors.js";
@@ -253,11 +254,31 @@ describe("GatewayEvent 与终态", () => {
     const turn = currentEnv().state.turns.find(accepted.turnId);
     expect(turn?.state).toBe("failed");
     expect(turn?.error).toContain("ENOENT");
+    expect(currentEnv().state.bindings.list()).toEqual([]);
 
     const finished = events.find(
       (event) => event.type === "turn_finished" && event.turnId === accepted.turnId,
     );
     expect(finished).toMatchObject({ state: "failed" });
+  });
+
+  it("状态库写入失败时 drain 立即拒绝且不保留延迟错误", async () => {
+    const testEnv = await start({ delayMs: 60 });
+    const accepted = currentGateway().accept(inbound({ eventId: "evt_db_failure" }));
+
+    if (!accepted.accepted) {
+      throw new Error("消息未被接受");
+    }
+
+    const raw = new DatabaseSync(testEnv.statePath);
+    raw.prepare("DELETE FROM turns WHERE id = ?").run(accepted.turnId);
+    raw.close();
+
+    await expect(currentGateway().drain()).rejects.toThrow(`Turn 不存在：${accepted.turnId}`);
+    expect(events.filter((event) => event.type === "turn_finished")).toEqual([]);
+
+    // 失败没有保存到调度器状态，后续 drain 直接完成。
+    await expect(currentGateway().drain()).resolves.toBeUndefined();
   });
 });
 

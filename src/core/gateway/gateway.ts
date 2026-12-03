@@ -23,6 +23,11 @@ export interface GatewayOptions {
   credentials: ResolvedCredentials;
 }
 
+interface TurnOutcome {
+  state: TurnTerminalState;
+  error?: string;
+}
+
 /**
  * 网关：校验入站消息、持久化队列、路由会话并调度执行。
  * 启动时恢复状态库并把排队任务交回调度器。
@@ -94,31 +99,20 @@ export class Gateway {
   }
 
   async stop(): Promise<void> {
-    await this.scheduler.stop();
-    this.router.dispose();
-    this.#listeners.clear();
-    this.#started = false;
+    try {
+      await this.scheduler.stop();
+    } finally {
+      this.router.dispose();
+      this.#listeners.clear();
+      this.#started = false;
+    }
   }
 
+  /**
+   * 执行一个任务。终态写入只在这里发生一次，
+   * 状态库写入失败向上抛出，不进入业务失败分支。
+   */
   async #runTurn(turn: Turn): Promise<void> {
-    let finished = false;
-
-    const finish = (state: TurnTerminalState, error?: string): void => {
-      if (finished) {
-        return;
-      }
-
-      finished = true;
-      this.state.turns.updateState(turn.id, state, error === undefined ? {} : { error });
-      this.#emit({
-        type: "turn_finished",
-        turnId: turn.id,
-        targetKey: turn.targetKey,
-        state,
-        ...(error === undefined ? {} : { error }),
-      });
-    };
-
     this.#emit({
       type: "turn_started",
       turnId: turn.id,
@@ -126,56 +120,88 @@ export class Gateway {
       botId: turn.botId,
     });
 
+    let outcome: TurnOutcome;
+
     try {
-      const message = decodeTurnPayload(turn);
-      if (deliveryTargetKey(message.target) !== turn.targetKey) {
-        throw new GatewayError(`Turn 目标键与入站消息不一致：${turn.id}`);
-      }
+      outcome = await this.#executeTurn(turn);
+    } catch (error) {
+      outcome = { state: "failed", error: errorMessageOf(error) };
+    }
 
-      const bot = this.#bots.get(turn.botId);
-      if (bot === undefined) {
-        throw new GatewayError(`Bot 不存在：${turn.botId}`);
-      }
+    this.state.turns.updateState(
+      turn.id,
+      outcome.state,
+      outcome.error === undefined ? {} : { error: outcome.error },
+    );
+    this.#emit({
+      type: "turn_finished",
+      turnId: turn.id,
+      targetKey: turn.targetKey,
+      state: outcome.state,
+      ...(outcome.error === undefined ? {} : { error: outcome.error }),
+    });
+  }
 
-      const handle = await this.router.resolve(bot, message);
-      const input = await buildPromptInput(message);
-      let aborted = false;
-      let errorMessage: string | undefined;
+  /** 准备输入、路由会话并提交执行，返回本次任务的终态。 */
+  async #executeTurn(turn: Turn): Promise<TurnOutcome> {
+    const message = decodeTurnPayload(turn);
 
-      const unsubscribe = handle.subscribe((event) => {
-        this.#emit({
-          type: "turn_event",
-          turnId: turn.id,
-          targetKey: turn.targetKey,
-          event,
-        });
+    if (deliveryTargetKey(message.target) !== turn.targetKey) {
+      throw new GatewayError(`Turn 目标键与入站消息不一致：${turn.id}`);
+    }
 
-        if (event.type === "error") {
-          errorMessage = event.message;
-        }
+    const bot = this.#bots.get(turn.botId);
+    if (bot === undefined) {
+      throw new GatewayError(`Bot 不存在：${turn.botId}`);
+    }
 
-        if (event.type === "settled" && event.aborted) {
-          aborted = true;
-        }
+    // 先准备输入，避免缺失图片等输入错误创建空会话绑定。
+    const input = await buildPromptInput(message);
+    const handle = await this.router.resolve(bot, message);
+
+    let aborted = false;
+    let runtimeError: string | undefined;
+
+    const unsubscribe = handle.subscribe((event) => {
+      this.#emit({
+        type: "turn_event",
+        turnId: turn.id,
+        targetKey: turn.targetKey,
+        event,
       });
 
-      try {
-        await handle.submit(input.text, input.images);
-      } finally {
-        unsubscribe();
+      if (event.type === "error") {
+        runtimeError = event.message;
       }
 
-      if (aborted) {
-        finish("cancelled");
-      } else if (errorMessage !== undefined) {
-        finish("failed", errorMessage);
-      } else {
-        finish("succeeded");
+      if (event.type === "settled" && event.aborted) {
+        aborted = true;
       }
+    });
+
+    let submitError: string | undefined;
+
+    try {
+      await handle.submit(input.text, input.images);
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      finish("failed", message);
+      submitError = errorMessageOf(error);
+    } finally {
+      unsubscribe();
     }
+
+    if (aborted) {
+      return { state: "cancelled" };
+    }
+
+    if (submitError !== undefined) {
+      return { state: "failed", error: submitError };
+    }
+
+    if (runtimeError !== undefined) {
+      return { state: "failed", error: runtimeError };
+    }
+
+    return { state: "succeeded" };
   }
 
   #emit(event: GatewayEvent): void {
@@ -191,6 +217,10 @@ function decodeTurnPayload(turn: Turn): ReturnType<typeof parseInboundMessage> {
   }
 
   return parseInboundMessage(JSON.parse(turn.payloadJson));
+}
+
+function errorMessageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function validateBots(

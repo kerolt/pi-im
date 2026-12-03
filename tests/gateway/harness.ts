@@ -27,6 +27,7 @@ export interface GatewayTestEnv {
   root: string;
   agentDir: string;
   workspace: string;
+  statePath: string;
   evidencePath: string;
   runtime: PiRuntime;
   state: StateStore;
@@ -89,6 +90,7 @@ export async function createGatewayTestEnv(
   const agentDir = join(root, "agent");
   const workspace = join(root, "workspace");
   const evidencePath = join(root, "input-log.jsonl");
+  const statePath = join(root, "state.db");
 
   await mkdir(agentDir, { recursive: true });
   await mkdir(workspace, { recursive: true });
@@ -111,12 +113,13 @@ export async function createGatewayTestEnv(
     bots.map((bot) => [bot.credentialRef, { appId: "test-app", appSecret: "test-secret" }]),
   );
   const runtime = await PiRuntime.create({ agentDir });
-  const state = StateStore.open({ path: join(root, "state.db") });
+  const state = StateStore.open({ path: statePath });
 
   return {
     root,
     agentDir,
     workspace,
+    statePath,
     evidencePath,
     runtime,
     state,

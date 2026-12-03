@@ -17,7 +17,7 @@ export class TurnScheduler {
   readonly #state: StateStore;
   readonly #maxConcurrentTurns: number;
   readonly #runTurn: (turn: Turn) => Promise<void>;
-  readonly #active = new Set<Promise<void>>();
+  readonly #active = new Map<string, Promise<void>>();
   readonly #activeTargets = new Set<string>();
   #pumpRunning = false;
   #wakeRequested = false;
@@ -51,11 +51,11 @@ export class TurnScheduler {
     void this.#pump();
   }
 
-  /** 等待当前正在执行的任务全部结束，供测试与关闭流程使用。 */
+  /** 等待当前正在执行的任务全部结束。任务失败由 Promise.all 直接向上抛出。 */
   async drain(): Promise<void> {
     while (this.#active.size > 0 || this.#wakeRequested) {
       if (this.#active.size > 0) {
-        await Promise.all([...this.#active]);
+        await Promise.all(this.#active.values());
       } else {
         await Promise.resolve();
       }
@@ -106,21 +106,12 @@ export class TurnScheduler {
   #start(turn: Turn): void {
     this.#activeTargets.add(turn.targetKey);
 
-    let job: Promise<void> | undefined;
-    job = (async () => {
-      try {
-        await this.#runTurn(turn);
-      } finally {
-        this.#activeTargets.delete(turn.targetKey);
+    const job = this.#runTurn(turn).finally(() => {
+      this.#activeTargets.delete(turn.targetKey);
+      this.#active.delete(turn.id);
+      this.wake();
+    });
 
-        if (job !== undefined) {
-          this.#active.delete(job);
-        }
-
-        this.wake();
-      }
-    })();
-
-    this.#active.add(job);
+    this.#active.set(turn.id, job);
   }
 }

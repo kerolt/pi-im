@@ -26,7 +26,8 @@ export type RuntimeEventListener = (event: RuntimeEvent) => void;
 const DEFAULT_ERROR_MESSAGE = "模型请求失败";
 
 /**
- * 把 Pi SDK 的会话事件转换为 `pi-im` 需要的四种事件。
+ * 把 Pi SDK 的会话事件转换为 `pi-im` 的运行时事件：
+ * 文本与推理增量、工具开始/更新/结束、落定与错误。
  * 其他事件由 Pi 内部处理，不进入投递流程。
  */
 export function translateSessionEvent(event: AgentSessionEvent): RuntimeEvent | undefined {

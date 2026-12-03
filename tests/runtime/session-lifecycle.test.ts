@@ -78,6 +78,51 @@ describe("会话文件", () => {
     expect(reopened.sessionId).toBe(sessionId);
     expect(reopened.session.state.messages.map((message) => message.role)).toEqual(["user"]);
   });
+
+  it("恢复会话时保留会话内切换的模型", async () => {
+    const models = runtime.modelRuntime.getModels();
+    const first = models[0];
+    const second = models.find(
+      (model) => first !== undefined && model.provider === first.provider && model.id !== first.id,
+    );
+
+    if (first === undefined || second === undefined) {
+      throw new Error("缺少用于测试的模型");
+    }
+
+    await runtime.modelRuntime.setRuntimeApiKey(first.provider, "test-key");
+
+    const firstHandle = await runtime.openSession({
+      bot: botFor(env.workspace, { model: { provider: first.provider, id: first.id } }),
+      targetKey,
+      persona,
+    });
+    handles.push(firstHandle);
+
+    expect(firstHandle.model).toEqual({ provider: first.provider, id: first.id });
+
+    appendUserMessage(firstHandle, "切换模型前的消息");
+    await firstHandle.setModel(second.provider, second.id);
+    expect(firstHandle.model).toEqual({ provider: second.provider, id: second.id });
+
+    const sessionFile = firstHandle.sessionFile;
+
+    if (sessionFile === undefined) {
+      throw new Error("会话文件路径缺失");
+    }
+
+    firstHandle.dispose();
+
+    const reopened = await runtime.openSession({
+      bot: botFor(env.workspace, { model: { provider: first.provider, id: first.id } }),
+      targetKey,
+      persona,
+      sessionFile,
+    });
+    handles.push(reopened);
+
+    expect(reopened.model).toEqual({ provider: second.provider, id: second.id });
+  });
 });
 
 describe("事件订阅", () => {
