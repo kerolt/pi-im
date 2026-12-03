@@ -1,0 +1,39 @@
+import { type CliIo, printJson } from "../io.js";
+import { startAgentRuntime } from "../setup.js";
+
+export interface RunCommandOptions {
+  agentDir?: string;
+  json: boolean;
+  io: CliIo;
+}
+
+/** 前台运行网关，收到 SIGINT 或 SIGTERM 后优雅关闭。 */
+export async function runCommand(options: RunCommandOptions): Promise<void> {
+  const runtime = await startAgentRuntime(
+    options.agentDir === undefined ? {} : { agentDir: options.agentDir },
+  );
+
+  if (options.json) {
+    printJson(options.io, { pid: process.pid, socketPath: runtime.socketPath });
+  } else {
+    options.io.stdout(`pi-im 已启动，控制接口：${runtime.socketPath}`);
+  }
+
+  await waitForShutdown();
+  options.io.stdout("正在停止 pi-im");
+  await runtime.stop();
+  options.io.stdout("pi-im 已停止");
+}
+
+function waitForShutdown(): Promise<NodeJS.Signals> {
+  return new Promise((resolve) => {
+    const handleSignal = (signal: NodeJS.Signals): void => {
+      process.off("SIGINT", handleSignal);
+      process.off("SIGTERM", handleSignal);
+      resolve(signal);
+    };
+
+    process.on("SIGINT", handleSignal);
+    process.on("SIGTERM", handleSignal);
+  });
+}

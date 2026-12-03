@@ -2,7 +2,7 @@
 
 `pi-im` 是独立的后台网关命令，通过 Pi SDK 管理会话，通过消息渠道适配器连接飞书。
 
-当前仓库已完成基础工程、公共契约、领域配置、配置与凭据加载、人格文件加载、SQLite 状态库以及 Pi SDK 会话运行时。网关、渠道、CLI 与 Web 模块尚未实现。
+当前仓库已完成基础工程、公共契约、领域配置、配置与凭据加载、人格文件加载、SQLite 状态库、Pi SDK 会话运行时、网关入站与队列，以及控制接口与只读 CLI。飞书渠道、出站投递、systemd 与 Web 模块尚未实现。
 
 ## 环境要求
 
@@ -29,7 +29,10 @@ src/
 │   ├── config/        # 路径、配置、凭据加载
 │   ├── persona/       # Markdown 人格加载
 │   ├── state/         # SQLite 状态库、迁移与恢复记录
-│   └── runtime/       # Pi SDK 会话运行时
+│   ├── runtime/       # Pi SDK 会话运行时
+│   ├── gateway/       # 入站、访问控制、会话路由与调度
+│   └── control/       # HTTP/JSON over Unix Socket 控制服务
+├── cli/               # Commander 命令与只读客户端
 tests/
 ├── contracts/
 ├── domain/
@@ -37,6 +40,9 @@ tests/
 ├── persona/
 ├── state/
 ├── runtime/
+├── gateway/
+├── control/
+├── cli/
 └── fixtures.ts
 ```
 
@@ -152,9 +158,35 @@ Frontmatter 保存 `id`、`name` 和可选的 `description`，正文是人格系
 
 网关测试使用真实 SQLite、真实 `PiRuntime` 与真实 input handler 扩展，不发起模型网络请求。
 
+## 控制接口与 CLI
+
+控制服务使用 `node:http` 提供 HTTP/JSON over Unix Socket，默认路径为 `<agentDir>/im/control.sock`，创建后权限固定为 `0600`。
+
+| 方法 | 路径 | 作用 |
+|---|---|---|
+| GET | `/v1/status` | 网关、渠道占位、队列、数据库与会话信息 |
+| GET | `/v1/bots` | 列出机器人 |
+| GET | `/v1/bots/:id` | 查看机器人配置 |
+| GET | `/v1/personas` | 列出人格 |
+| GET | `/v1/personas/:id` | 查看人格 |
+| GET | `/v1/sessions` | 列出会话绑定 |
+| GET | `/v1/turns/unknown` | 列出结果未知的任务 |
+| POST | `/v1/turns/unknown/:id/resolve` | 请求体为 `retry` 或 `discard` |
+
+CLI 使用 Commander.js，包内提供 `pi-im` 命令：
+
+- `pi-im run`：加载配置、凭据、人格、状态库与 `PiRuntime`，创建网关并启动控制 Socket，收到 `SIGINT` 或 `SIGTERM` 后优雅关闭。当前不启动具体渠道。
+- `pi-im status`：查看网关状态。
+- `pi-im doctor`：检查配置文件、凭据权限、人格引用、凭据引用、数据库与 Pi 运行时。
+- `pi-im bot list | show <id>`。
+- `pi-im persona list | show <id>`。
+- `pi-im session list | show <id>`。
+
+所有命令支持 `--json`；错误写入标准错误并返回非零退出码。CLI 通过 `socketPath` 访问控制服务，不开放 TCP 端口。控制接口与应用服务分离，后续 Web 传输可以复用同一组方法。
+
 ## 构建
 
-`tsconfig.json` 负责构建，`tsc` 输出 ESM、source map、类型声明到 `dist/`，并保留 `core` 的目录结构。`tsconfig.test.json` 只用于把 `tests/` 纳入类型检查，不参与构建。
+`tsconfig.json` 负责构建，`tsc` 输出 ESM、source map、类型声明到 `dist/`，并保留 `core` 与 `cli` 的目录结构。`tsconfig.test.json` 只用于把 `tests/` 纳入类型检查，不参与构建。
 
 ## 文档
 
