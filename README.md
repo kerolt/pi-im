@@ -2,7 +2,7 @@
 
 `pi-im` 是独立的后台网关命令，通过 Pi SDK 管理会话，通过消息渠道适配器连接飞书。
 
-当前仓库处于基础工程阶段：已完成单包 ESM 工程、公共契约和领域配置定义，网关、渠道、CLI、持久化与 Web 模块尚未实现。
+当前仓库已完成基础工程、公共契约、领域配置、配置与凭据加载以及人格文件加载。网关、渠道、CLI、持久化与 Web 模块尚未实现。
 
 ## 环境要求
 
@@ -26,10 +26,14 @@ src/
 ├── core/
 │   ├── contracts/     # 消息、投递、交互与渠道契约
 │   ├── domain/        # Bot 与 PersonaPreset 配置
+│   ├── config/        # 路径、配置、凭据加载
+│   ├── persona/       # Markdown 人格加载
 │   └── runtime/       # 会话运行时，目录名称已预留
 tests/
 ├── contracts/
 ├── domain/
+├── config/
+├── persona/
 └── fixtures.ts
 ```
 
@@ -58,11 +62,38 @@ tests/
 - 媒体引用中的 `url` 只接受 https。
 - 入站触发原因使用可辨识联合：`command` 必须携带命令名，`direct` 和 `mention` 不得携带。
 - 投递回执区分 `delivered`、`failed` 和 `unknown`，结果未知时不自动重发。
-- 投递写入前用 `assertOutboundSupported()` 对照渠道能力裁剪和拦截内容。
+- 投递写入前用 `assertOutboundSupported()` 对照渠道能力拦截不支持的内容。
 - 适配器的 `status()` 返回连接状态与可选详情，不触发网络请求。
 - Bot 只保存凭据引用，凭据值由独立的凭据文件维护。
 - Bot 的 `model` 可以省略，省略时继承 Pi 默认模型。
 - 访问策略的默认值为拒绝，群聊默认要求 @机器人。
+
+## 配置与凭据
+
+默认路径基于 `PI_CODING_AGENT_DIR`，未设置时使用 `~/.pi/agent`：
+
+| 数据 | 路径 |
+|---|---|
+| 普通配置 | `<agentDir>/im/config.json` |
+| 机器人凭据 | `<agentDir>/im/credentials.json`，权限 `0600` |
+| 人格文件 | `<agentDir>/im/personas/*.md` |
+
+`config.json` 包含 `schemaVersion`（当前为 `1`）、`runtime.maxConcurrentTurns`（1 到 64，默认 4）和 `bots` 数组。加载时校验 JSON 语法、Schema 与重复的 Bot ID，任一失败直接抛出 `ConfigError`。
+
+`credentials.json` 按凭据引用名分组，字段值可以是字面值，也可以是 `{ "env": "NAME" }` 形式的环境变量引用。文件权限不是 `0600` 时拒绝读取；引用的环境变量缺失或为空时直接报错。写入先落同目录临时文件并设为 `0600`，再用 `rename` 原子替换目标文件。
+
+人格文件使用 Markdown Frontmatter，由 `gray-matter` 解析：
+
+```markdown
+---
+id: support-engineer
+name: 支持工程师
+description: 回答构建问题
+---
+你是负责构建问题的支持工程师。
+```
+
+Frontmatter 保存 `id`、`name` 和可选的 `description`，正文是人格系统提示。文件名必须与 `id` 一致，正文不能为空；ID 重复或任一文件解析失败都会整体报错。人格目录不存在时返回空集合。
 
 ## 构建
 

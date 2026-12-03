@@ -149,10 +149,7 @@ export async function loadCredentials(
  * 写入凭据文件。先写同目录临时文件并设为 `0600`，
  * 再用 `rename` 原子替换目标文件。
  */
-export async function writeCredentialsFile(
-  path: string,
-  file: CredentialsFile,
-): Promise<void> {
+export async function writeCredentialsFile(path: string, file: CredentialsFile): Promise<void> {
   const validated = parseCredentialsFile(file)
   const directory = dirname(path)
 
