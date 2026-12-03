@@ -70,6 +70,24 @@ export class SessionRouter {
     this.#pending.clear();
   }
 
+  /**
+   * 解除一个目标键的绑定：释放会话缓存并删除绑定记录，
+   * 旧会话文件保留。返回是否存在可释放的会话。
+   */
+  drop(targetKey: string): boolean {
+    const handle = this.#handles.get(targetKey);
+    const binding = this.#state.bindings.findByTargetKey(targetKey);
+
+    if (handle !== undefined) {
+      handle.dispose();
+      this.#handles.delete(targetKey);
+    }
+
+    this.#state.bindings.delete(targetKey);
+
+    return handle !== undefined || binding !== undefined;
+  }
+
   async #open(bot: Bot, message: InboundMessage, targetKey: string): Promise<SessionHandle> {
     const binding = this.#state.bindings.findByTargetKey(targetKey);
     const persona =

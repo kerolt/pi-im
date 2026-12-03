@@ -1,6 +1,6 @@
 import type { ResolvedCredentials } from "../config/credentials.js";
 import type { PiImConfig } from "../config/schema.js";
-import { parseInboundMessage } from "../contracts/message.js";
+import { type InboundMessage, parseInboundMessage } from "../contracts/message.js";
 import { deliveryTargetKey } from "../contracts/target.js";
 import type { Bot } from "../domain/bot.js";
 import type { PersonaPreset } from "../domain/persona.js";
@@ -8,6 +8,13 @@ import type { PiRuntime } from "../runtime/runtime.js";
 import type { SessionHandle } from "../runtime/session-handle.js";
 import type { StateStore } from "../state/store.js";
 import type { Turn } from "../state/types.js";
+import {
+  type CommandServices,
+  commandAllowed,
+  executeCommand,
+  isImmediateCommand,
+  isKnownCommand,
+} from "./commands.js";
 import { GatewayError } from "./errors.js";
 import type { GatewayEvent, GatewayEventListener, TurnTerminalState } from "./events.js";
 import { type InboundAcceptance, InboundService } from "./inbound.js";
@@ -21,6 +28,7 @@ export interface GatewayOptions {
   runtime: PiRuntime;
   personas: ReadonlyMap<string, PersonaPreset>;
   credentials: ResolvedCredentials;
+  startedAt?: string;
 }
 
 interface TurnOutcome {
@@ -39,6 +47,10 @@ export class Gateway {
   readonly inbound: InboundService;
   readonly #bots: ReadonlyMap<string, Bot>;
   readonly #listeners = new Set<GatewayEventListener>();
+  readonly #commands: CommandServices;
+  readonly #immediate = new Set<Promise<void>>();
+  readonly #abortRequests = new Set<string>();
+  readonly #startedAt: string;
   #started = false;
   #scheduling = false;
 
@@ -57,6 +69,22 @@ export class Gateway {
       maxConcurrentTurns: options.config.runtime.maxConcurrentTurns,
       runTurn: (turn) => this.#runTurn(turn),
     });
+    this.#startedAt = options.startedAt ?? new Date().toISOString();
+    this.#commands = {
+      state: options.state,
+      router: this.router,
+      config: options.config,
+      startedAt: this.#startedAt,
+      beginAbortRequest: (turnId) => {
+        this.#abortRequests.add(turnId);
+      },
+      finishAbortRequest: (turnId) => {
+        // abort 返回后回合可能已经结束，标记无需保留。
+        if (this.state.turns.find(turnId)?.state !== "running") {
+          this.#abortRequests.delete(turnId);
+        }
+      },
+    };
     this.inbound = new InboundService({
       bots: this.#bots,
       state: options.state,
@@ -65,6 +93,10 @@ export class Gateway {
         if (this.#scheduling) {
           this.scheduler.wake();
         }
+      },
+      isImmediate: (message) => this.#isImmediateCommand(message),
+      onImmediate: (message, turnId) => {
+        this.#trackImmediate(this.#runImmediate(message, turnId));
       },
     });
   }
@@ -103,7 +135,11 @@ export class Gateway {
   async pause(): Promise<void> {
     this.#started = false;
     this.#scheduling = false;
-    await this.scheduler.stop();
+    try {
+      await this.scheduler.stop();
+    } finally {
+      await this.#drainImmediate();
+    }
   }
 
   accept(raw: unknown): InboundAcceptance {
@@ -127,7 +163,15 @@ export class Gateway {
   }
 
   async drain(): Promise<void> {
+    await this.#drainImmediate();
     await this.scheduler.drain();
+    await this.#drainImmediate();
+  }
+
+  async #drainImmediate(): Promise<void> {
+    while (this.#immediate.size > 0) {
+      await Promise.all(this.#immediate);
+    }
   }
 
   async stop(): Promise<void> {
@@ -159,6 +203,8 @@ export class Gateway {
       outcome = await this.#executeTurn(turn);
     } catch (error) {
       outcome = { state: "failed", error: errorMessageOf(error) };
+    } finally {
+      this.#abortRequests.delete(turn.id);
     }
 
     this.state.turns.updateState(
@@ -188,9 +234,22 @@ export class Gateway {
       throw new GatewayError(`Bot 不存在：${turn.botId}`);
     }
 
+    if (message.trigger.kind === "command") {
+      return this.#executeCommandTurn(turn, bot, message, message.trigger.command);
+    }
+
     // 先准备输入，避免缺失图片等输入错误创建空会话绑定。
     const input = await buildPromptInput(message);
+
+    // 未经网关处理的斜杠文本不得交给 Pi 扩展当终端命令执行。
+    if (input.text.trimStart().startsWith("/")) {
+      return this.#replyInTurn(turn, "无法识别的命令。发送 /help 查看可用命令。");
+    }
+
     const handle = await this.router.resolve(bot, message);
+    if (this.#abortRequests.delete(turn.id)) {
+      return { state: "cancelled" };
+    }
 
     let aborted = false;
     let runtimeError: string | undefined;
@@ -222,7 +281,7 @@ export class Gateway {
       unsubscribe();
     }
 
-    if (aborted) {
+    if (this.#abortRequests.delete(turn.id) || aborted) {
       return { state: "cancelled" };
     }
 
@@ -235,6 +294,104 @@ export class Gateway {
     }
 
     return { state: "succeeded" };
+  }
+
+  /** 在回合内直接返回文本，不创建会话也不调用模型。 */
+  #replyInTurn(turn: Turn, text: string): TurnOutcome {
+    this.#emit({
+      type: "turn_event",
+      turnId: turn.id,
+      targetKey: turn.targetKey,
+      event: { type: "text_delta", delta: text },
+    });
+
+    return { state: "succeeded" };
+  }
+
+  async #executeCommandTurn(
+    turn: Turn,
+    bot: Bot,
+    message: InboundMessage,
+    command: string,
+  ): Promise<TurnOutcome> {
+    const senderId = message.sender.id;
+
+    if (!isKnownCommand(command)) {
+      return this.#replyInTurn(turn, `未知命令：${command}。发送 /help 查看可用命令。`);
+    }
+
+    if (!commandAllowed(bot, senderId, command)) {
+      return this.#replyInTurn(turn, `命令未授权：${command}`);
+    }
+
+    try {
+      const text = await executeCommand(this.#commands, bot, message, command);
+
+      return this.#replyInTurn(turn, text);
+    } catch (error) {
+      return { state: "failed", error: errorMessageOf(error) };
+    }
+  }
+
+  /** 立即执行的命令：不排队，直接操作当前活跃会话。 */
+  #isImmediateCommand(message: InboundMessage): boolean {
+    const trigger = message.trigger;
+
+    if (trigger.kind !== "command") {
+      return false;
+    }
+
+    const bot = this.#bots.get(message.target.botId);
+
+    if (bot === undefined) {
+      return false;
+    }
+
+    return (
+      isKnownCommand(trigger.command) &&
+      isImmediateCommand(trigger.command) &&
+      commandAllowed(bot, message.sender.id, trigger.command)
+    );
+  }
+
+  #trackImmediate(task: Promise<void>): void {
+    this.#immediate.add(task);
+    void task.then(
+      () => {
+        this.#immediate.delete(task);
+      },
+      () => {
+        // 失败保留在集合中，drain 会直接重新抛出。
+      },
+    );
+  }
+
+  /** 执行立即命令并发送回复，不进入串行队列。 */
+  async #runImmediate(message: InboundMessage, turnId: string): Promise<void> {
+    const bot = this.#bots.get(message.target.botId);
+    const command = message.trigger.kind === "command" ? message.trigger.command : undefined;
+
+    if (bot === undefined || command === undefined || !isKnownCommand(command)) {
+      return;
+    }
+
+    let text: string;
+
+    try {
+      text = await executeCommand(this.#commands, bot, message, command);
+    } catch (error) {
+      text = `命令执行失败：${errorMessageOf(error)}`;
+    }
+
+    this.#emit({
+      type: "notice",
+      botId: bot.id,
+      targetKey: deliveryTargetKey(message.target),
+      target: message.target,
+      text,
+      turnId,
+      ...(message.messageId === undefined ? {} : { replyToMessageId: message.messageId }),
+    });
   }
 
   #emit(event: GatewayEvent): void {

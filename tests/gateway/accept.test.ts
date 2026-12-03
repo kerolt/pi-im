@@ -68,10 +68,20 @@ describe("入站接受与访问控制", () => {
     expect(result.accepted).toBe(true);
   });
 
-  it("拒绝未授权的命令", () => {
-    const result = gateway.accept(inbound({ trigger: { kind: "command", command: "/deploy" } }));
+  it("未授权命令被接受但只回复未授权，不调用模型", async () => {
+    const result = gateway.accept(
+      inbound({ eventId: "evt_unauthorized", trigger: { kind: "command", command: "/deploy" } }),
+    );
 
-    expect(result).toMatchObject({ accepted: false, reason: "command_not_allowed" });
+    expect(result.accepted).toBe(true);
+    await gateway.drain();
+
+    if (!result.accepted) {
+      throw new Error("消息未被接受");
+    }
+
+    expect(env.state.turns.find(result.turnId)?.state).toBe("succeeded");
+    expect(await readEvidence(env)).toEqual([]);
   });
 
   it("重复事件返回未接受", () => {

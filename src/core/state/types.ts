@@ -92,6 +92,8 @@ export interface EnqueueTurnInput {
   targetKey: string;
   createdAt?: string;
   payloadJson?: string;
+  /** 初始状态。立即命令直接以 `cancelled` 落库，重启后不会恢复执行。 */
+  state?: "queued" | "cancelled";
 }
 
 export interface TurnUpdateOptions {

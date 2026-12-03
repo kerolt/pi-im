@@ -34,17 +34,18 @@ export function evaluateAccess(bot: Bot, message: InboundMessage): AccessDecisio
       return reject("group_not_allowed", `群聊不在白名单：${message.target.chatId}`);
     }
 
-    if (bot.access.groupTrigger.requireMention && message.trigger.kind === "direct") {
-      return reject("mention_required", "群聊消息需要 @机器人 或直接回复");
-    }
-  }
+    // 群聊命令与普通消息一样：必须 @机器人 或直接回复，
+    // 命令自身携带经渠道确认的 via 时才视为满足。
+    if (bot.access.groupTrigger.requireMention) {
+      const satisfied =
+        message.trigger.kind === "mention" ||
+        message.trigger.kind === "reply" ||
+        (message.trigger.kind === "command" &&
+          (message.trigger.via === "mention" || message.trigger.via === "reply"));
 
-  if (message.trigger.kind === "command") {
-    const command = message.trigger.command;
-    const allow = bot.access.commands.allow;
-
-    if (!isAdmin && !allow.includes("*") && !allow.includes(command)) {
-      return reject("command_not_allowed", `命令未被允许：${command}`);
+      if (!satisfied) {
+        return reject("mention_required", "群聊消息需要 @机器人 或直接回复");
+      }
     }
   }
 

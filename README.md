@@ -211,6 +211,23 @@ CLI 使用 Commander.js，包内提供 `pi-im` 命令：
 
 所有命令支持 `--json`；错误写入标准错误并返回非零退出码。CLI 通过 `socketPath` 访问控制服务，不开放 TCP 端口。控制接口与应用服务分离，后续 Web 传输可以复用同一组方法。
 
+### 聊天控制命令
+
+飞书聊天中支持以下命令，由网关直接分发，不进入 Pi 模型：
+
+| 命令 | 作用 |
+|---|---|
+| `/help` | 列出可用命令 |
+| `/status` | 查看 Bot、人格、会话、模型与队列状态 |
+| `/new` | 解除当前会话绑定并释放缓存，旧会话文件保留 |
+| `/stop` | 停止当前正在执行的回答 |
+| `/steer <文字>` | 向正在执行的回答补充说明 |
+| `/compact` | 压缩当前会话上下文 |
+
+命令与普通消息一样遵守 Bot 的访问策略：群聊命令必须由渠道确认的 @机器人 或直接回复触发，`InboundTrigger.via` 记录该来源；命令标签本身不算 @。满足条件后，命令由网关直接执行，不进入模型。命令白名单在分发时校验，未授权与未知命令会得到可见提示，且都不会触发模型。未识别的斜杠文本由网关拦截，不会交给 Pi 扩展当终端命令执行。
+
+`/new`、`/compact` 与 `/help`、`/status` 作为普通回合排队执行，因此会排在已有任务边界上；`/new` 在会话忙碌或队列非空时会拒绝。`/stop` 与 `/steer` 不进入串行队列，立即作用于当前活跃会话；`/stop` 不清除排队消息，`/steer` 在空闲时提示直接发送。命令事件与普通消息共用持久去重，重复事件不会重复执行；命令回复失败只影响投递，不重放控制副作用。
+
 ### systemd 用户服务
 
 `pi-im service install` 在 `<XDG_CONFIG_HOME>/systemd/user/pi-im.service`（默认 `~/.config/systemd/user/`）生成单元：`WorkingDirectory` 为当前用户主目录，`PI_CODING_AGENT_DIR` 指向实际选中的 agent directory，`ExecStart` 使用解析后的 Node.js 与 CLI 入口绝对路径，并带上 `Restart=on-failure`、`RestartSec=5`、`NoNewPrivileges=true` 与 `WantedBy=default.target`。写单元后依次执行 `systemctl --user daemon-reload`、`enable`、`start`。

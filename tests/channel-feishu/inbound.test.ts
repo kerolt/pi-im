@@ -115,11 +115,30 @@ describe("飞书入站转换", () => {
     expect(message.trigger).toEqual({ kind: "direct" });
   });
 
-  it("识别命令", async () => {
+  it("识别私聊命令", async () => {
     const message = await convert({ content: { text: "/status 当前状态" } });
 
     expect(message.trigger).toEqual({ kind: "command", command: "/status" });
     expect(message.blocks).toEqual([{ kind: "text", text: "/status 当前状态" }]);
+  });
+
+  it("群聊 @机器人 的命令带有 mention 来源", async () => {
+    const message = await convert({
+      chatType: "group",
+      mentions: [{ key: "@_user_1", id: { open_id: "ou_bot" }, name: "pi-im" }],
+      content: { text: "@_user_1 /status" },
+    });
+
+    expect(message.trigger).toEqual({ kind: "command", command: "/status", via: "mention" });
+  });
+
+  it("群聊未 @机器人的命令没有来源", async () => {
+    const message = await convert({
+      chatType: "group",
+      content: { text: "/status" },
+    });
+
+    expect(message.trigger).toEqual({ kind: "command", command: "/status" });
   });
 
   it("识别机器人发送者", async () => {

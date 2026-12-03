@@ -64,13 +64,24 @@ describe("evaluateAccess", () => {
     expect(evaluateAccess(bot, message)).toEqual({ allowed: true });
   });
 
-  it("拒绝不在命令白名单中的命令", () => {
+  it("命令权限由网关分发时判断", () => {
     const message = inbound({ trigger: { kind: "command", command: "/deploy" } });
+
+    // 访问检查只管发送者、群聊与触发规则；命令白名单在分发时校验，
+    // 以便对未授权命令给出可见回复。
+    expect(evaluateAccess(bot, message)).toEqual({ allowed: true });
+  });
+
+  it("群聊命令必须 @机器人 或直接回复", () => {
+    const message = inbound({
+      chatType: "group",
+      trigger: { kind: "command", command: "/status" },
+    });
 
     expect(evaluateAccess(bot, message)).toEqual({
       allowed: false,
-      reason: "command_not_allowed",
-      detail: "命令未被允许：/deploy",
+      reason: "mention_required",
+      detail: "群聊消息需要 @机器人 或直接回复",
     });
   });
 

@@ -28,12 +28,14 @@ export class TurnRepository {
 
   enqueue(input: EnqueueTurnInput): Turn {
     const now = input.createdAt ?? nowIso();
+    const state = input.state ?? "queued";
+    const finishedAt = state === "cancelled" ? now : null;
 
     this.#db
       .prepare(
         `
-          INSERT INTO turns (id, bot_id, event_id, target_key, state, created_at, updated_at, payload_json)
-          VALUES (?, ?, ?, ?, 'queued', ?, ?, ?)
+          INSERT INTO turns (id, bot_id, event_id, target_key, state, created_at, updated_at, finished_at, payload_json)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         `,
       )
       .run(
@@ -41,8 +43,10 @@ export class TurnRepository {
         input.botId,
         input.eventId,
         input.targetKey,
+        state,
         now,
         now,
+        finishedAt,
         input.payloadJson ?? null,
       );
 

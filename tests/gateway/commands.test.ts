@@ -1,0 +1,433 @@
+import { readFile } from "node:fs/promises";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { deliveryTargetKey } from "../../src/core/contracts/target.js";
+import type { GatewayEvent } from "../../src/core/gateway/events.js";
+import type { Gateway } from "../../src/core/gateway/gateway.js";
+import { inbound } from "./fixtures.js";
+import {
+  createGateway,
+  createGatewayTestEnv,
+  disposeGatewayTestEnv,
+  type GatewayTestEnv,
+  readEvidence,
+} from "./harness.js";
+
+let env: GatewayTestEnv | undefined;
+let gateway: Gateway | undefined;
+let events: GatewayEvent[];
+
+beforeEach(() => {
+  events = [];
+});
+
+afterEach(async () => {
+  await gateway?.stop();
+  gateway = undefined;
+
+  if (env !== undefined) {
+    await disposeGatewayTestEnv(env);
+    env = undefined;
+  }
+});
+
+interface SetupOptions {
+  allow?: string[];
+  delayMs?: number;
+}
+
+async function setup(options: SetupOptions = {}): Promise<GatewayTestEnv> {
+  env = await createGatewayTestEnv({ delayMs: options.delayMs ?? 0 });
+  const bot = env.bots[0];
+
+  if (bot === undefined) {
+    throw new Error("测试环境缺少 Bot");
+  }
+
+  const patched = {
+    ...bot,
+    access: {
+      ...bot.access,
+      commands: { allow: options.allow ?? ["*"] },
+    },
+  };
+
+  env.bots = [patched];
+  env.config = { ...env.config, bots: [patched] };
+
+  gateway = createGateway(env);
+  gateway.subscribe((event) => events.push(event));
+  gateway.start();
+
+  return env;
+}
+
+function currentGateway(): Gateway {
+  if (gateway === undefined) {
+    throw new Error("网关未创建");
+  }
+
+  return gateway;
+}
+
+function command(text: string, eventId = "evt_cmd"): ReturnType<typeof inbound> {
+  return inbound({
+    eventId,
+    trigger: { kind: "command", command: text.split(/\s+/)[0] ?? text },
+    blocks: [{ kind: "text", text }],
+  });
+}
+
+function notices(): string[] {
+  return events
+    .filter((event): event is Extract<GatewayEvent, { type: "notice" }> => event.type === "notice")
+    .map((event) => event.text);
+}
+
+function turnText(turnId: string): string {
+  return events
+    .filter(
+      (event): event is Extract<GatewayEvent, { type: "turn_event" }> =>
+        event.type === "turn_event" && event.turnId === turnId,
+    )
+    .map((event) => (event.event.type === "text_delta" ? event.event.delta : ""))
+    .join("");
+}
+
+describe("控制命令", () => {
+  it("/help 直接回复命令列表，不调用模型", async () => {
+    const testEnv = await setup();
+    const accepted = currentGateway().accept(command("/help", "evt_help"));
+
+    expect(accepted.accepted).toBe(true);
+    await currentGateway().drain();
+
+    if (!accepted.accepted) {
+      throw new Error("命令未被接受");
+    }
+
+    expect(turnText(accepted.turnId)).toContain("/status");
+    expect(testEnv.state.turns.find(accepted.turnId)?.state).toBe("succeeded");
+    expect(await readEvidence(testEnv)).toEqual([]);
+  });
+
+  it("/status 直接回复队列与 Bot 信息，不调用模型", async () => {
+    const testEnv = await setup();
+    const accepted = currentGateway().accept(command("/status", "evt_status"));
+    await currentGateway().drain();
+
+    if (!accepted.accepted) {
+      throw new Error("命令未被接受");
+    }
+
+    const text = turnText(accepted.turnId);
+    expect(text).toContain("Bot：support-bot");
+    expect(text).toContain("队列：");
+    expect(await readEvidence(testEnv)).toEqual([]);
+  });
+
+  it("未知命令回复提示且不调用模型", async () => {
+    const testEnv = await setup();
+    const accepted = currentGateway().accept(command("/unknown", "evt_unknown"));
+    await currentGateway().drain();
+
+    if (!accepted.accepted) {
+      throw new Error("命令未被接受");
+    }
+
+    expect(turnText(accepted.turnId)).toContain("未知命令");
+    expect(await readEvidence(testEnv)).toEqual([]);
+  });
+
+  it("未授权命令回复命令未授权", async () => {
+    const testEnv = await setup({ allow: ["/status"] });
+    const accepted = currentGateway().accept(command("/help", "evt_denied"));
+    await currentGateway().drain();
+
+    if (!accepted.accepted) {
+      throw new Error("命令未被接受");
+    }
+
+    expect(turnText(accepted.turnId)).toContain("命令未授权");
+    expect(await readEvidence(testEnv)).toEqual([]);
+  });
+
+  it("管理员可以使用未列入白名单的命令", async () => {
+    await setup({ allow: [] });
+    currentGateway();
+    const adminId = env?.bots[0]?.access.admins[0];
+
+    if (adminId === undefined) {
+      throw new Error("测试环境缺少管理员");
+    }
+
+    const accepted = currentGateway().accept(
+      inbound({
+        eventId: "evt_admin_cmd",
+        senderId: adminId,
+        trigger: { kind: "command", command: "/help" },
+        blocks: [{ kind: "text", text: "/help" }],
+      }),
+    );
+    await currentGateway().drain();
+
+    if (!accepted.accepted) {
+      throw new Error("命令未被接受");
+    }
+
+    expect(turnText(accepted.turnId)).toContain("可用命令");
+    expect(turnText(accepted.turnId)).not.toContain(adminId);
+  });
+
+  it("群聊命令需要经渠道确认的 @ 来源", async () => {
+    const testEnv = await setup();
+    const rejected = currentGateway().accept(
+      inbound({
+        eventId: "evt_group_cmd",
+        chatType: "group",
+        trigger: { kind: "command", command: "/status" },
+        blocks: [{ kind: "text", text: "/status" }],
+      }),
+    );
+
+    expect(rejected).toMatchObject({ accepted: false, reason: "mention_required" });
+
+    const accepted = currentGateway().accept(
+      inbound({
+        eventId: "evt_group_cmd_mention",
+        chatType: "group",
+        trigger: { kind: "command", command: "/status", via: "mention" },
+        blocks: [{ kind: "text", text: "/status" }],
+      }),
+    );
+
+    expect(accepted.accepted).toBe(true);
+    await currentGateway().drain();
+
+    if (!accepted.accepted) {
+      throw new Error("命令未被接受");
+    }
+
+    // 群聊 @ 的命令由网关执行，不交给模型。
+    expect(turnText(accepted.turnId)).toContain("Bot：support-bot");
+    expect(await readEvidence(testEnv)).toEqual([]);
+  });
+
+  it("重复的命令事件不会重复执行", async () => {
+    await setup();
+    const message = command("/help", "evt_dup_cmd");
+
+    expect(currentGateway().accept(message).accepted).toBe(true);
+    expect(currentGateway().accept(message)).toMatchObject({
+      accepted: false,
+      reason: "duplicate",
+    });
+  });
+});
+
+describe("/new", () => {
+  it("解除绑定并保留旧会话文件，下一条消息新建会话", async () => {
+    const testEnv = await setup();
+    const targetKey = deliveryTargetKey(inbound().target);
+
+    const first = currentGateway().accept(
+      inbound({ eventId: "evt_new_1", blocks: [{ kind: "text", text: "第一条" }] }),
+    );
+    await currentGateway().drain();
+
+    if (!first.accepted) {
+      throw new Error("消息未被接受");
+    }
+
+    const binding = testEnv.state.bindings.require(targetKey);
+    const oldSessionFile = binding.sessionFile;
+    const handle = currentGateway().session(targetKey);
+
+    if (handle === undefined) {
+      throw new Error("会话未加载");
+    }
+
+    handle.session.sessionManager.appendMessage({
+      role: "user",
+      content: [{ type: "text", text: "旧会话内容" }],
+      timestamp: Date.now(),
+    });
+    const oldContent = await readFile(oldSessionFile, "utf8");
+
+    const newCommand = currentGateway().accept(command("/new", "evt_new_cmd"));
+    await currentGateway().drain();
+
+    if (!newCommand.accepted) {
+      throw new Error("命令未被接受");
+    }
+
+    expect(turnText(newCommand.turnId)).toContain("已解除当前会话绑定");
+    expect(testEnv.state.bindings.findByTargetKey(targetKey)).toBeUndefined();
+    expect(await readFile(oldSessionFile, "utf8")).toBe(oldContent);
+
+    const second = currentGateway().accept(
+      inbound({ eventId: "evt_new_2", blocks: [{ kind: "text", text: "第二条" }] }),
+    );
+    await currentGateway().drain();
+
+    if (!second.accepted) {
+      throw new Error("消息未被接受");
+    }
+
+    const rebound = testEnv.state.bindings.require(targetKey);
+    expect(rebound.sessionFile).not.toBe(oldSessionFile);
+  });
+
+  it("忙碌时 /new 在已有任务结束后再执行", async () => {
+    const testEnv = await setup({ delayMs: 200 });
+
+    const running = currentGateway().accept(
+      inbound({ eventId: "evt_busy_new", blocks: [{ kind: "text", text: "长任务" }] }),
+    );
+
+    if (!running.accepted) {
+      throw new Error("消息未被接受");
+    }
+
+    await waitFor(() => testEnv.state.turns.find(running.turnId)?.state === "running");
+
+    const newCommand = currentGateway().accept(command("/new", "evt_busy_new_cmd"));
+
+    if (!newCommand.accepted) {
+      throw new Error("命令未被接受");
+    }
+
+    await currentGateway().drain();
+
+    // 命令排在已有任务边界执行：先结束长任务，再处理 /new。
+    const finishedIndex = events.findIndex(
+      (event) => event.type === "turn_finished" && event.turnId === running.turnId,
+    );
+    const startedIndex = events.findIndex(
+      (event) => event.type === "turn_started" && event.turnId === newCommand.turnId,
+    );
+
+    expect(finishedIndex).toBeGreaterThanOrEqual(0);
+    expect(startedIndex).toBeGreaterThan(finishedIndex);
+  });
+});
+
+describe("/stop 与 /steer", () => {
+  it("/stop 立即中止正在执行的任务，不排队等待", async () => {
+    const testEnv = await setup({ delayMs: 4000 });
+
+    const running = currentGateway().accept(
+      inbound({ eventId: "evt_stop_target", blocks: [{ kind: "text", text: "长任务" }] }),
+    );
+
+    if (!running.accepted) {
+      throw new Error("消息未被接受");
+    }
+
+    await waitFor(() => testEnv.state.turns.find(running.turnId)?.state === "running");
+
+    const stop = currentGateway().accept(command("/stop", "evt_stop"));
+    expect(stop.accepted).toBe(true);
+
+    await waitFor(() => notices().length > 0);
+    expect(notices().at(-1)).toContain("已停止当前回答");
+
+    await currentGateway().drain();
+    expect(["cancelled", "failed"]).toContain(
+      testEnv.state.turns.find(running.turnId)?.state ?? "unknown",
+    );
+  });
+
+  it("/stop 只取消目标回合，不影响下一条消息", async () => {
+    const testEnv = await setup({ delayMs: 1500 });
+    const targetKey = deliveryTargetKey(inbound().target);
+
+    const first = currentGateway().accept(
+      inbound({ eventId: "evt_stop_precise_1", blocks: [{ kind: "text", text: "长任务" }] }),
+    );
+
+    if (!first.accepted) {
+      throw new Error("消息未被接受");
+    }
+
+    await waitFor(
+      () =>
+        testEnv.state.turns.find(first.turnId)?.state === "running" &&
+        currentGateway().session(targetKey) !== undefined,
+    );
+
+    currentGateway().accept(command("/stop", "evt_stop_precise"));
+    await waitFor(() => notices().length > 0);
+    await currentGateway().drain();
+
+    const second = currentGateway().accept(
+      inbound({ eventId: "evt_stop_precise_2", blocks: [{ kind: "text", text: "下一条" }] }),
+    );
+
+    if (!second.accepted) {
+      throw new Error("消息未被接受");
+    }
+
+    await currentGateway().drain();
+
+    expect(testEnv.state.turns.find(second.turnId)?.state).toBe("succeeded");
+  });
+
+  it("/steer 空闲时提示直接发送消息", async () => {
+    await setup();
+    const steer = currentGateway().accept(command("/steer 换个思路", "evt_steer_idle"));
+    await currentGateway().drain();
+
+    expect(steer.accepted).toBe(true);
+    expect(notices().at(-1)).toContain("请直接发送这条消息");
+  });
+
+  it("/steer 缺少文字时给出用法", async () => {
+    await setup();
+    currentGateway().accept(command("/steer", "evt_steer_usage"));
+    await currentGateway().drain();
+
+    expect(notices().at(-1)).toContain("用法：/steer");
+  });
+});
+
+describe("/compact", () => {
+  it("已有空闲会话时由 Pi 判断可压缩的内容", async () => {
+    const testEnv = await setup();
+    currentGateway().accept(inbound({ eventId: "evt_compact_context" }));
+    await currentGateway().drain();
+    const accepted = currentGateway().accept(command("/compact", "evt_compact_existing"));
+    await currentGateway().drain();
+
+    if (!accepted.accepted) {
+      throw new Error("命令未被接受");
+    }
+
+    expect(testEnv.state.turns.find(accepted.turnId)?.error).toContain("Nothing to compact");
+    expect(await readEvidence(testEnv)).toHaveLength(1);
+  });
+
+  it("没有会话时提示无法压缩", async () => {
+    const testEnv = await setup();
+    const accepted = currentGateway().accept(command("/compact", "evt_compact_empty"));
+    await currentGateway().drain();
+
+    if (!accepted.accepted) {
+      throw new Error("命令未被接受");
+    }
+
+    expect(turnText(accepted.turnId)).toContain("没有已建立的会话");
+    expect(await readEvidence(testEnv)).toEqual([]);
+  });
+});
+
+async function waitFor(predicate: () => boolean, timeoutMs = 3000): Promise<void> {
+  const deadline = Date.now() + timeoutMs;
+
+  while (!predicate()) {
+    if (Date.now() > deadline) {
+      throw new Error("等待条件超时");
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}

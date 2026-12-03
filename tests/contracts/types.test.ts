@@ -49,7 +49,7 @@ describe("契约类型", () => {
       | { kind: "direct" }
       | { kind: "mention" }
       | { kind: "reply" }
-      | { kind: "command"; command: string }
+      | { kind: "command"; command: string; via?: "mention" | "reply" }
     >();
   });
 

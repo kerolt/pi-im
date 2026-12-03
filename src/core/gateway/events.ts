@@ -1,3 +1,4 @@
+import type { DeliveryTarget } from "../contracts/target.js";
 import type { RuntimeEvent } from "../runtime/events.js";
 
 export type TurnTerminalState = "succeeded" | "failed" | "cancelled";
@@ -12,6 +13,16 @@ export type GatewayEvent =
       targetKey: string;
       state: TurnTerminalState;
       error?: string;
+    }
+  /** 不属于任何会话回合的控制命令回复（如 /stop、/steer）。 */
+  | {
+      type: "notice";
+      botId: string;
+      targetKey: string;
+      target: DeliveryTarget;
+      text: string;
+      turnId: string;
+      replyToMessageId?: string;
     };
 
 export type GatewayEventListener = (event: GatewayEvent) => void;

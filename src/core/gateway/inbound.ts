@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { parseInboundMessage } from "../contracts/message.js";
+import { type InboundMessage, parseInboundMessage } from "../contracts/message.js";
 import { deliveryTargetKey } from "../contracts/target.js";
 import type { Bot } from "../domain/bot.js";
 import type { StateStore } from "../state/store.js";
@@ -12,7 +12,7 @@ export type InboundRejectionReason =
   | AccessRejectionReason;
 
 export type InboundAcceptance =
-  | { accepted: true; turnId: string; targetKey: string }
+  | { accepted: true; turnId: string; targetKey: string; immediate?: boolean }
   | { accepted: false; reason: InboundRejectionReason; detail: string };
 
 export interface InboundServiceOptions {
@@ -20,6 +20,12 @@ export interface InboundServiceOptions {
   state: StateStore;
   /** 任务落库后通知调度器。 */
   onAccepted: () => void;
+  /**
+   * 判断是否需要立即执行（例如 /stop 与 /steer）。
+   * 立即命令只做去重与副作用，不进入串行队列。
+   */
+  isImmediate?: (message: InboundMessage) => boolean;
+  onImmediate?: (message: InboundMessage, turnId: string) => void;
 }
 
 /**
@@ -30,11 +36,15 @@ export class InboundService {
   readonly #bots: ReadonlyMap<string, Bot>;
   readonly #state: StateStore;
   readonly #onAccepted: () => void;
+  readonly #isImmediate: (message: InboundMessage) => boolean;
+  readonly #onImmediate: (message: InboundMessage, turnId: string) => void;
 
   constructor(options: InboundServiceOptions) {
     this.#bots = options.bots;
     this.#state = options.state;
     this.#onAccepted = options.onAccepted;
+    this.#isImmediate = options.isImmediate ?? (() => false);
+    this.#onImmediate = options.onImmediate ?? (() => {});
   }
 
   accept(raw: unknown): InboundAcceptance {
@@ -56,6 +66,8 @@ export class InboundService {
 
     const targetKey = deliveryTargetKey(message.target);
     const turnId = randomUUID();
+    const immediate = this.#isImmediate(message);
+
     const accepted = this.#state.transaction(() => {
       const inserted = this.#state.inboundEvents.insert({
         botId: message.target.botId,
@@ -66,6 +78,21 @@ export class InboundService {
 
       if (!inserted) {
         return false;
+      }
+
+      if (immediate) {
+        // 立即命令直接记为已结束，重启后不会被恢复执行。
+        this.#state.turns.enqueue({
+          id: turnId,
+          botId: message.target.botId,
+          eventId: message.eventId,
+          targetKey,
+          createdAt: message.receivedAt,
+          payloadJson: JSON.stringify(message),
+          state: "cancelled",
+        });
+
+        return true;
       }
 
       this.#state.turns.enqueue({
@@ -82,6 +109,12 @@ export class InboundService {
 
     if (!accepted) {
       return reject("duplicate", `事件已接受：${message.eventId}`);
+    }
+
+    if (immediate) {
+      this.#onImmediate(message, turnId);
+
+      return { accepted: true, turnId, targetKey, immediate: true };
     }
 
     this.#onAccepted();

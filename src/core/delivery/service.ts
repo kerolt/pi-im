@@ -74,6 +74,11 @@ export class DeliveryService {
       return;
     }
 
+    if (event.type === "notice") {
+      await this.#deliverNotice(event);
+      return;
+    }
+
     const task = this.#finish(event.turnId, event.state, event.error);
     this.#tasks.set(event.turnId, task);
 
@@ -82,6 +87,52 @@ export class DeliveryService {
     } finally {
       this.#tasks.delete(event.turnId);
     }
+  }
+
+  /** 控制命令回复：不属于回合，直接投递且不写回执。 */
+  async #deliverNotice(event: Extract<GatewayEvent, { type: "notice" }>): Promise<void> {
+    const adapter = this.#adapterFor(event.botId);
+
+    if (adapter === undefined) {
+      return;
+    }
+
+    const anchor = {
+      ...(event.replyToMessageId === undefined ? {} : { replyToMessageId: event.replyToMessageId }),
+      ...(event.target.threadId === undefined ? {} : { replyInThread: true }),
+    };
+
+    if (adapter.capabilities.streaming && adapter.stream !== undefined) {
+      const probe: OutboundMessage = {
+        target: event.target,
+        blocks: [{ kind: "text", text: " ", format: "plain" }],
+      };
+      assertOutboundSupported(probe, adapter.capabilities);
+
+      await adapter.stream(
+        event.target,
+        async (controller) => {
+          await controller.append(event.text);
+        },
+        anchor,
+      );
+      return;
+    }
+
+    const message: OutboundMessage = {
+      target: event.target,
+      blocks: [
+        {
+          kind: "text",
+          text: event.text,
+          format: adapter.capabilities.markdown ? "markdown" : "plain",
+        },
+      ],
+      ...anchor,
+    };
+
+    assertOutboundSupported(message, adapter.capabilities);
+    await adapter.send(message);
   }
 
   /** 等待正在进行的投递完成，内部错误向上抛出。 */

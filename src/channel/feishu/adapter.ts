@@ -299,9 +299,14 @@ export class FeishuChannelAdapter implements ChannelAdapter {
 
   async #triggerOf(message: NormalizedMessage, text: string): Promise<InboundTrigger> {
     const command = /^(\/[A-Za-z0-9_-]+)/.exec(text)?.[1];
+    const source = await this.#sourceOf(message);
 
     if (command !== undefined) {
-      return { kind: "command", command };
+      return {
+        kind: "command",
+        command,
+        ...(source === undefined ? {} : { via: source }),
+      };
     }
 
     if (message.replyToMessageId !== undefined) {
@@ -310,7 +315,7 @@ export class FeishuChannelAdapter implements ChannelAdapter {
       }
 
       // 群聊回复必须确认被回复消息来自当前 Bot，否则继续检查是否 @机器人。
-      if (await this.#isReplyToBot(message.replyToMessageId)) {
+      if (source === "reply") {
         return { kind: "reply" };
       }
 
@@ -324,6 +329,18 @@ export class FeishuChannelAdapter implements ChannelAdapter {
     return message.chatType === "group" && message.mentionedBot
       ? { kind: "mention" }
       : { kind: "direct" };
+  }
+
+  /** 渠道确认的触发来源：直接回复当前 Bot，或 @机器人。 */
+  async #sourceOf(message: NormalizedMessage): Promise<"mention" | "reply" | undefined> {
+    if (
+      message.replyToMessageId !== undefined &&
+      (await this.#isReplyToBot(message.replyToMessageId))
+    ) {
+      return "reply";
+    }
+
+    return message.mentionedBot ? "mention" : undefined;
   }
 
   async #isReplyToBot(messageId: string): Promise<boolean> {

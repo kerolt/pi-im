@@ -32,6 +32,10 @@ export type ConversationInfo = Static<typeof ConversationInfoSchema>;
  * `command` 必须携带命令名；`reply` 表示用户直接回复机器人消息；
  * 其余类型不得携带命令名。
  */
+/**
+ * 命令可由群聊的 @机器人 或直接回复触发。`via` 记录经渠道确认的来源，
+ * 供网关的群聊鉴权使用。
+ */
 export const InboundTriggerSchema = Type.Union([
   Type.Object({ kind: Type.Literal("direct") }, { additionalProperties: false }),
   Type.Object({ kind: Type.Literal("mention") }, { additionalProperties: false }),
@@ -40,6 +44,7 @@ export const InboundTriggerSchema = Type.Union([
     {
       kind: Type.Literal("command"),
       command: Type.String({ minLength: 2, maxLength: 64, pattern: "^/[A-Za-z0-9_-]+$" }),
+      via: Type.Optional(Type.Union([Type.Literal("mention"), Type.Literal("reply")])),
     },
     { additionalProperties: false },
   ),
