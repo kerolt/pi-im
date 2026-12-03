@@ -101,7 +101,7 @@ Frontmatter 保存 `id`、`name` 和可选的 `description`，正文是人格系
 
 状态库位于 `<agentDir>/im/state.db`，使用 Node.js 内置 `node:sqlite`，不引入额外 SQLite 依赖。JSON 配置与 Markdown 人格是权威来源，数据库只保存运行状态与人格快照。
 
-连接使用 `WAL` 日志模式、外键约束和 `busy_timeout`（默认 5000 毫秒）。迁移记录在 `schema_migrations`，每个版本在独立事务中执行，重复打开不会重复应用。迁移 2 为 `turns` 建立部分唯一索引，保证每个 `target_key` 最多只有一条 `running` 记录。
+连接使用 `WAL` 日志模式、外键约束和 `busy_timeout`（默认 5000 毫秒）。迁移记录在 `schema_migrations`，每个版本在独立事务中执行，重复打开不会重复应用。迁移 2 为 `turns` 建立部分唯一索引，保证每个 `target_key` 最多只有一条 `running` 记录。打开时会校验已应用版本：未知版本、高于程序支持的版本和不连续的版本直接报错，并同时给出数据库版本与程序支持版本。
 
 | 表 | 内容 |
 |---|---|

@@ -101,18 +101,20 @@ export const LATEST_SCHEMA_VERSION = MIGRATIONS.reduce(
 
 /**
  * 依次执行尚未应用的迁移。每个迁移在独立事务中执行并记录版本，
- * 重复调用不会重复执行。
+ * 重复调用不会重复执行。数据库版本不兼容时直接拒绝打开。
  */
 export function applyMigrations(db: DatabaseSync): number {
   assertMigrationOrder()
   db.exec(MIGRATIONS_TABLE_SQL)
 
-  const applied = new Set(
-    db
-      .prepare('SELECT version FROM schema_migrations')
-      .all()
-      .map((row) => Number(row.version)),
-  )
+  const appliedVersions = db
+    .prepare('SELECT version FROM schema_migrations ORDER BY version')
+    .all()
+    .map((row) => Number(row.version))
+
+  assertCompatibleVersions(appliedVersions)
+
+  const applied = new Set(appliedVersions)
   const record = db.prepare(
     'INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)',
   )
@@ -157,4 +159,41 @@ function assertMigrationOrder(): void {
     }
     previous = migration.version
   }
+}
+
+/**
+ * 校验数据库中已记录的版本。未知版本、高于程序支持的版本
+ * 和不连续的已应用版本都直接拒绝，避免在新程序上误用旧库或反之。
+ */
+function assertCompatibleVersions(appliedVersions: readonly number[]): void {
+  const known = new Set(MIGRATIONS.map((migration) => migration.version))
+  const databaseVersion = appliedVersions.reduce((latest, version) => Math.max(latest, version), 0)
+
+  for (const version of appliedVersions) {
+    if (known.has(version)) {
+      continue
+    }
+
+    if (version > LATEST_SCHEMA_VERSION) {
+      throw new StateError(
+        `状态库版本 ${databaseVersion} 高于程序支持版本 ${LATEST_SCHEMA_VERSION}，请升级 pi-im`,
+      )
+    }
+
+    throw incompatibleVersionError(`状态库包含未知迁移版本 ${version}`, databaseVersion)
+  }
+
+  for (const [index, version] of appliedVersions.entries()) {
+    const expected = index + 1
+
+    if (version !== expected) {
+      throw incompatibleVersionError(`状态库迁移版本不连续，缺少版本 ${expected}`, databaseVersion)
+    }
+  }
+}
+
+function incompatibleVersionError(detail: string, databaseVersion: number): StateError {
+  return new StateError(
+    `${detail}（数据库版本 ${databaseVersion}，程序支持版本 ${LATEST_SCHEMA_VERSION}）`,
+  )
 }

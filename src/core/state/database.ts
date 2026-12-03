@@ -27,12 +27,18 @@ export function openStateDatabase(options: OpenStateDatabaseOptions): DatabaseSy
   }
 
   const db = new DatabaseSync(options.path)
-  db.exec('PRAGMA journal_mode = WAL')
-  db.exec('PRAGMA foreign_keys = ON')
-  db.exec(`PRAGMA busy_timeout = ${busyTimeoutMs}`)
-  db.exec('PRAGMA synchronous = NORMAL')
 
-  applyMigrations(db)
+  try {
+    db.exec('PRAGMA journal_mode = WAL')
+    db.exec('PRAGMA foreign_keys = ON')
+    db.exec(`PRAGMA busy_timeout = ${busyTimeoutMs}`)
+    db.exec('PRAGMA synchronous = NORMAL')
+
+    applyMigrations(db)
+  } catch (error) {
+    db.close()
+    throw error
+  }
 
   return db
 }
