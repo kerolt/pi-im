@@ -3,6 +3,7 @@ import { GROUP_ID, SUPPORT_BOT_ID, USER_ID } from "./harness.js";
 
 export interface InboundOptions {
   eventId?: string;
+  messageId?: string;
   botId?: string;
   chatId?: string;
   chatType?: "direct" | "group" | "topic";
@@ -22,6 +23,7 @@ export function inbound(options: InboundOptions = {}): InboundMessage {
 
   return {
     eventId: options.eventId ?? "evt_1",
+    ...(options.messageId === undefined ? {} : { messageId: options.messageId }),
     target: {
       botId: options.botId ?? SUPPORT_BOT_ID,
       channel: "feishu",
@@ -29,7 +31,9 @@ export function inbound(options: InboundOptions = {}): InboundMessage {
       chatId,
       ...(options.threadId === undefined ? {} : { threadId: options.threadId }),
     },
-    conversation: { type: chatType },
+    conversation: {
+      type: chatType === "direct" ? "direct" : options.threadId === undefined ? chatType : "topic",
+    },
     sender: { id: options.senderId ?? USER_ID, isBot: options.isBot ?? false },
     blocks: options.blocks ?? [{ kind: "text", text: "你好" }],
     mentions: [],
