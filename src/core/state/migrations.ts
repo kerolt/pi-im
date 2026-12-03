@@ -92,6 +92,14 @@ export const MIGRATIONS: readonly Migration[] = [
       `,
     ],
   },
+  {
+    version: 3,
+    name: "gateway_payload_and_persona",
+    statements: [
+      "ALTER TABLE turns ADD COLUMN payload_json TEXT",
+      "ALTER TABLE session_bindings ADD COLUMN persona_definition TEXT",
+    ],
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS.reduce(

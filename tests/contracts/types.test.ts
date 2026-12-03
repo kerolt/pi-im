@@ -46,7 +46,10 @@ describe("契约类型", () => {
 
   it("命令触发携带命令名，其它触发不带", () => {
     expectTypeOf<InboundMessage["trigger"]>().toEqualTypeOf<
-      { kind: "direct" } | { kind: "mention" } | { kind: "command"; command: string }
+      | { kind: "direct" }
+      | { kind: "mention" }
+      | { kind: "reply" }
+      | { kind: "command"; command: string }
     >();
   });
 

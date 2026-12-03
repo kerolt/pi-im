@@ -59,7 +59,7 @@ describe("启动恢复", () => {
     expect(store.turns.find("turn_01")?.state).toBe("succeeded");
   });
 
-  it("恢复后仍可领取排队任务", () => {
+  it("恢复后 unknown 任务阻塞排队任务，显式处理后继续", () => {
     store.inboundEvents.insert(inboundEvent({ eventId: "evt_01" }));
     store.inboundEvents.insert(inboundEvent({ eventId: "evt_02" }));
     store.turns.enqueue(
@@ -71,6 +71,10 @@ describe("启动恢复", () => {
     store.turns.claimNext(targetKey);
 
     store.recoverAfterRestart();
+
+    expect(store.turns.claimNext(targetKey)).toBeUndefined();
+
+    store.turns.resolveUnknown("turn_running", "discard");
 
     const claimed = store.turns.claimNext(targetKey);
     expect(claimed?.id).toBe("turn_queued");

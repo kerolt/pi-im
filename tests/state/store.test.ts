@@ -53,6 +53,7 @@ describe("StateStore", () => {
     expect(rows).toHaveLength(LATEST_SCHEMA_VERSION);
     expect(rows[0]).toEqual({ version: 1, name: "initial_state" });
     expect(rows[1]).toEqual({ version: 2, name: "single_running_turn" });
+    expect(rows[2]).toEqual({ version: 3, name: "gateway_payload_and_persona" });
     expect(store.schemaVersion()).toBe(LATEST_SCHEMA_VERSION);
   });
 

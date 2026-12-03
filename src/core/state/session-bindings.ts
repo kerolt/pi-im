@@ -5,11 +5,11 @@ import { nowIso } from "./time.js";
 import type { SessionBinding, SessionBindingInput } from "./types.js";
 
 const COLUMNS =
-  "target_key, bot_id, channel, tenant_or_domain, chat_id, thread_id, session_file, persona_id, persona_snapshot, created_at, updated_at";
+  "target_key, bot_id, channel, tenant_or_domain, chat_id, thread_id, session_file, persona_id, persona_snapshot, persona_definition, created_at, updated_at";
 
 const UPSERT_SQL = `
   INSERT INTO session_bindings (${COLUMNS})
-  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   ON CONFLICT (target_key) DO UPDATE SET
     bot_id = excluded.bot_id,
     channel = excluded.channel,
@@ -19,6 +19,7 @@ const UPSERT_SQL = `
     session_file = excluded.session_file,
     persona_id = excluded.persona_id,
     persona_snapshot = excluded.persona_snapshot,
+    persona_definition = excluded.persona_definition,
     updated_at = excluded.updated_at
 `;
 
@@ -45,6 +46,7 @@ export class SessionBindingRepository {
         input.sessionFile,
         input.personaId,
         input.personaSnapshot,
+        input.personaDefinition ?? null,
         now,
         now,
       );

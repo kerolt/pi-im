@@ -53,6 +53,8 @@ export interface SessionBinding {
   personaId: string;
   /** 创建 Session 时的人格正文快照。 */
   personaSnapshot: string;
+  /** 创建 Session 时保存的完整 PersonaPreset 定义（JSON）。 */
+  personaDefinition?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -79,6 +81,8 @@ export interface Turn {
   startedAt?: string;
   finishedAt?: string;
   error?: string;
+  /** 入站消息的完整 JSON，用于重启后恢复排队任务。 */
+  payloadJson?: string;
 }
 
 export interface EnqueueTurnInput {
@@ -87,6 +91,7 @@ export interface EnqueueTurnInput {
   eventId: string;
   targetKey: string;
   createdAt?: string;
+  payloadJson?: string;
 }
 
 export interface TurnUpdateOptions {
@@ -98,6 +103,15 @@ export interface RecoveryReport {
   queuedTurns: number;
   markedUnknown: number;
 }
+
+/** 每个目标键最早的排队任务，调度器据此遍历可领取会话。 */
+export interface QueuedTarget {
+  targetKey: string;
+  createdAt: string;
+}
+
+/** 对 unknown 任务的显式处理方式。 */
+export type TurnResolutionAction = "retry" | "discard";
 
 /** 状态库诊断信息，供 `status` 和 `doctor` 使用。 */
 export interface StateDatabaseInfo {

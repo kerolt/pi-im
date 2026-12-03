@@ -39,6 +39,19 @@ export class StateStore {
     return currentSchemaVersion(this.#db);
   }
 
+  /** 在一个写事务内执行多项操作，失败时全部回滚。 */
+  transaction<T>(work: () => T): T {
+    this.#db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = work();
+      this.#db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      this.#db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
   /**
    * 启动恢复：排队任务保留，运行中的任务标记为 `unknown`。
    * 返回排队数量与标记数量，供状态输出使用。

@@ -1,0 +1,145 @@
+import type { InboundMessage } from "../contracts/message.js";
+import { deliveryTargetKey } from "../contracts/target.js";
+import type { Bot } from "../domain/bot.js";
+import { type PersonaPreset, parsePersonaPreset } from "../domain/persona.js";
+import type { PiRuntime } from "../runtime/runtime.js";
+import type { SessionHandle } from "../runtime/session-handle.js";
+import type { StateStore } from "../state/store.js";
+import type { SessionBinding } from "../state/types.js";
+import { GatewayError } from "./errors.js";
+
+export interface SessionRouterOptions {
+  runtime: PiRuntime;
+  state: StateStore;
+  personas: ReadonlyMap<string, PersonaPreset>;
+}
+
+/**
+ * 会话路由：按投递目标键查找绑定，创建或恢复 SessionHandle。
+ * 新会话把完整 PersonaPreset 定义作为快照写入绑定。
+ */
+export class SessionRouter {
+  readonly #runtime: PiRuntime;
+  readonly #state: StateStore;
+  readonly #personas: ReadonlyMap<string, PersonaPreset>;
+  readonly #pending = new Map<string, Promise<SessionHandle>>();
+  readonly #handles = new Map<string, SessionHandle>();
+
+  constructor(options: SessionRouterOptions) {
+    this.#runtime = options.runtime;
+    this.#state = options.state;
+    this.#personas = options.personas;
+  }
+
+  /** 已打开的会话，供状态查询与测试使用。 */
+  getHandle(targetKey: string): SessionHandle | undefined {
+    return this.#handles.get(targetKey);
+  }
+
+  async resolve(bot: Bot, message: InboundMessage): Promise<SessionHandle> {
+    const targetKey = deliveryTargetKey(message.target);
+    const handle = this.#handles.get(targetKey);
+
+    if (handle !== undefined) {
+      return handle;
+    }
+
+    const pending = this.#pending.get(targetKey);
+    if (pending !== undefined) {
+      return pending;
+    }
+
+    const promise = this.#open(bot, message, targetKey);
+    this.#pending.set(targetKey, promise);
+
+    try {
+      const opened = await promise;
+      this.#handles.set(targetKey, opened);
+      return opened;
+    } finally {
+      this.#pending.delete(targetKey);
+    }
+  }
+
+  dispose(): void {
+    for (const handle of this.#handles.values()) {
+      handle.dispose();
+    }
+
+    this.#handles.clear();
+    this.#pending.clear();
+  }
+
+  async #open(bot: Bot, message: InboundMessage, targetKey: string): Promise<SessionHandle> {
+    const binding = this.#state.bindings.findByTargetKey(targetKey);
+    const persona =
+      binding === undefined ? this.#requirePersona(bot.personaId) : personaFromBinding(binding);
+
+    const handle = await this.#runtime.openSession({
+      bot,
+      targetKey,
+      persona,
+      ...(binding === undefined ? {} : { sessionFile: binding.sessionFile }),
+    });
+
+    if (binding === undefined) {
+      this.#saveBinding(bot, message, targetKey, persona, handle);
+    }
+
+    return handle;
+  }
+
+  #saveBinding(
+    bot: Bot,
+    message: InboundMessage,
+    targetKey: string,
+    persona: PersonaPreset,
+    handle: SessionHandle,
+  ): void {
+    const sessionFile = handle.sessionFile;
+
+    if (sessionFile === undefined) {
+      handle.dispose();
+      throw new GatewayError(`新建会话未生成会话文件：${targetKey}`);
+    }
+
+    this.#state.bindings.upsert({
+      targetKey,
+      botId: bot.id,
+      channel: message.target.channel,
+      tenantOrDomain: message.target.tenantOrDomain,
+      chatId: message.target.chatId,
+      ...(message.target.threadId === undefined ? {} : { threadId: message.target.threadId }),
+      sessionFile,
+      personaId: persona.id,
+      personaSnapshot: persona.systemPrompt,
+      personaDefinition: JSON.stringify(persona),
+    });
+  }
+
+  #requirePersona(personaId: string): PersonaPreset {
+    const persona = this.#personas.get(personaId);
+
+    if (persona === undefined) {
+      throw new GatewayError(`PersonaPreset 不存在：${personaId}`);
+    }
+
+    return persona;
+  }
+}
+
+/**
+ * 旧绑定没有 persona_definition 时，用 persona_id 与 persona_snapshot
+ * 构造兼容的人格定义。
+ */
+function personaFromBinding(binding: SessionBinding): PersonaPreset {
+  if (binding.personaDefinition !== undefined) {
+    return parsePersonaPreset(JSON.parse(binding.personaDefinition));
+  }
+
+  return {
+    id: binding.personaId,
+    name: binding.personaId,
+    systemPrompt: binding.personaSnapshot,
+  };
+}

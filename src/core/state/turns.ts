@@ -1,18 +1,20 @@
 import type { DatabaseSync } from "node:sqlite";
 import { StateError } from "./errors.js";
-import { type Row, toTurn } from "./rows.js";
+import { type Row, readString, toTurn } from "./rows.js";
 import { nowIso } from "./time.js";
 import {
   assertTurnTransition,
   type EnqueueTurnInput,
+  type QueuedTarget,
   type Turn,
   type TurnFinalState,
+  type TurnResolutionAction,
   type TurnState,
   type TurnUpdateOptions,
 } from "./types.js";
 
 const COLUMNS =
-  "id, bot_id, event_id, target_key, state, created_at, updated_at, started_at, finished_at, error";
+  "id, bot_id, event_id, target_key, state, created_at, updated_at, started_at, finished_at, error, payload_json";
 
 const INTERRUPTED_ERROR = "进程重启时 Turn 正在执行，结果未知";
 
@@ -30,31 +32,44 @@ export class TurnRepository {
     this.#db
       .prepare(
         `
-          INSERT INTO turns (id, bot_id, event_id, target_key, state, created_at, updated_at)
-          VALUES (?, ?, ?, ?, 'queued', ?, ?)
+          INSERT INTO turns (id, bot_id, event_id, target_key, state, created_at, updated_at, payload_json)
+          VALUES (?, ?, ?, ?, 'queued', ?, ?, ?)
         `,
       )
-      .run(input.id, input.botId, input.eventId, input.targetKey, now, now);
+      .run(
+        input.id,
+        input.botId,
+        input.eventId,
+        input.targetKey,
+        now,
+        now,
+        input.payloadJson ?? null,
+      );
 
     return this.require(input.id);
   }
 
   /**
    * 领取目标键最旧的排队任务并标记为运行中。
-   * 同一目标键已有运行中任务时返回 `undefined`，保证会话串行执行。
+   * 同一目标键已有运行中任务或待处理的结果未知任务时返回 `undefined`，
+   * 保证会话串行并且 unknown 必须被显式处理。
    */
   claimNext(targetKey: string): Turn | undefined {
     let claimedId: string | undefined;
 
     this.#db.exec("BEGIN IMMEDIATE");
     try {
-      const running = this.#db
+      const blocking = this.#db
         .prepare(
-          `SELECT 1 AS running FROM turns WHERE target_key = ? AND state = 'running' LIMIT 1`,
+          `
+            SELECT 1 AS blocking FROM turns
+            WHERE target_key = ? AND state IN ('running', 'unknown')
+            LIMIT 1
+          `,
         )
         .get(targetKey);
 
-      if (running === undefined) {
+      if (blocking === undefined) {
         const row = this.#db
           .prepare(
             `
@@ -159,6 +174,68 @@ export class TurnRepository {
     const row = this.#db.prepare("SELECT COUNT(*) AS count FROM turns WHERE state = ?").get(state);
 
     return Number(row?.count ?? 0);
+  }
+
+  /** 列出有排队任务的目标键，按最早任务时间排序。 */
+  listQueuedTargets(): QueuedTarget[] {
+    return this.#db
+      .prepare(
+        `
+          SELECT target_key, MIN(created_at) AS created_at
+          FROM turns
+          WHERE state = 'queued'
+          GROUP BY target_key
+          ORDER BY created_at, target_key
+        `,
+      )
+      .all()
+      .map((row: Row) => ({
+        targetKey: readString(row, "target_key"),
+        createdAt: readString(row, "created_at"),
+      }));
+  }
+
+  /**
+   * 显式处理结果未知的任务。`retry` 放回队列，`discard` 标记为取消，
+   * 两者都会解除对后续任务的阻塞。
+   */
+  resolveUnknown(id: string, action: TurnResolutionAction): Turn {
+    const turn = this.require(id);
+
+    if (turn.state !== "unknown") {
+      throw new StateError(`只有 unknown 任务可以显式处理：${id}`);
+    }
+
+    const now = nowIso();
+    const result =
+      action === "retry"
+        ? this.#db
+            .prepare(
+              `
+                UPDATE turns
+                SET state = 'queued', started_at = NULL, finished_at = NULL, error = NULL, updated_at = ?
+                WHERE id = ? AND state = 'unknown'
+              `,
+            )
+            .run(now, id)
+        : this.#db
+            .prepare(
+              `
+                UPDATE turns
+                SET state = 'cancelled',
+                    finished_at = COALESCE(finished_at, ?),
+                    error = COALESCE(error, '结果未知的任务已被丢弃'),
+                    updated_at = ?
+                WHERE id = ? AND state = 'unknown'
+              `,
+            )
+            .run(now, now, id);
+
+    if (Number(result.changes) !== 1) {
+      throw new StateError(`Turn 状态已变化，处理被拒绝：${id}`);
+    }
+
+    return this.require(id);
   }
 
   /**

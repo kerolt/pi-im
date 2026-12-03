@@ -7,20 +7,49 @@ describe("InboundMessage", () => {
     expect(parseInboundMessage(inboundMessage)).toEqual(inboundMessage);
   });
 
-  it("接受图片与文件附件", () => {
+  it("接受本地路径的图片与文件附件", () => {
     const message = {
       ...inboundMessage,
       blocks: [
-        { kind: "image", source: { kind: "platform", key: "img_v2_9f" }, alt: "构建日志截图" },
+        {
+          kind: "image",
+          source: { kind: "localPath", path: "/tmp/pi-im/attachments/screenshot.png" },
+          mimeType: "image/png",
+          alt: "构建日志截图",
+        },
         {
           kind: "file",
-          source: { kind: "url", url: "https://example.com/build.log" },
+          source: { kind: "localPath", path: "/tmp/pi-im/attachments/build.log" },
           name: "build.log",
+          mimeType: "text/plain",
         },
       ],
     };
 
     expect(parseInboundMessage(message).blocks).toHaveLength(2);
+  });
+
+  it("拒绝非本地路径的入站图片", () => {
+    for (const source of [
+      { kind: "platform", key: "img_v2_9f" },
+      { kind: "url", url: "https://example.com/a.png" },
+    ]) {
+      expect(() =>
+        parseInboundMessage({
+          ...inboundMessage,
+          blocks: [{ kind: "image", source, mimeType: "image/png" }],
+        }),
+      ).toThrow("InboundMessage 校验失败");
+    }
+  });
+
+  it("入站图片必须提供 mimeType", () => {
+    expect(() =>
+      parseInboundMessage({
+        ...inboundMessage,
+        blocks: [{ kind: "image", source: { kind: "localPath", path: "/tmp/pi-im/a.png" } }],
+      }),
+    ).toThrow("InboundMessage 校验失败");
   });
 
   it("拒绝空的内容块", () => {
@@ -54,8 +83,8 @@ describe("InboundMessage", () => {
 });
 
 describe("InboundTrigger", () => {
-  it("接受直接与 @ 触发的消息", () => {
-    for (const kind of ["direct", "mention"] as const) {
+  it("接受直接、@ 与回复触发的消息", () => {
+    for (const kind of ["direct", "mention", "reply"] as const) {
       expect(parseInboundMessage({ ...inboundMessage, trigger: { kind } }).trigger).toEqual({
         kind,
       });
@@ -73,8 +102,8 @@ describe("InboundTrigger", () => {
     );
   });
 
-  it("拒绝直接与 @ 触发携带命令名", () => {
-    for (const kind of ["direct", "mention"] as const) {
+  it("拒绝直接、@ 与回复触发携带命令名", () => {
+    for (const kind of ["direct", "mention", "reply"] as const) {
       expect(() =>
         parseInboundMessage({ ...inboundMessage, trigger: { kind, command: "/status" } }),
       ).toThrow("InboundMessage 校验失败");

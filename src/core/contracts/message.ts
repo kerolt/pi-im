@@ -1,5 +1,9 @@
 import { type Static, Type } from "typebox";
-import { type ContentBlock, ContentBlockSchema, OutboundBlockSchema } from "./blocks.js";
+import {
+  type InboundContentBlock,
+  InboundContentBlockSchema,
+  OutboundBlockSchema,
+} from "./blocks.js";
 import { IdentifierSchema, IsoTimestampSchema, MessageActorSchema } from "./primitives.js";
 import { DeliveryTargetSchema } from "./target.js";
 import { createParser } from "./validation.js";
@@ -25,11 +29,13 @@ export type ConversationInfo = Static<typeof ConversationInfoSchema>;
 
 /**
  * 消息触发通道的原因，网关据此执行访问策略。
- * `command` 必须携带命令名，`direct` 与 `mention` 不得携带。
+ * `command` 必须携带命令名；`reply` 表示用户直接回复机器人消息；
+ * 其余类型不得携带命令名。
  */
 export const InboundTriggerSchema = Type.Union([
   Type.Object({ kind: Type.Literal("direct") }, { additionalProperties: false }),
   Type.Object({ kind: Type.Literal("mention") }, { additionalProperties: false }),
+  Type.Object({ kind: Type.Literal("reply") }, { additionalProperties: false }),
   Type.Object(
     {
       kind: Type.Literal("command"),
@@ -51,7 +57,7 @@ export const InboundMessageSchema = Type.Object(
     target: DeliveryTargetSchema,
     conversation: ConversationInfoSchema,
     sender: MessageActorSchema,
-    blocks: Type.Array(ContentBlockSchema, { minItems: 1, maxItems: 64 }),
+    blocks: Type.Array(InboundContentBlockSchema, { minItems: 1, maxItems: 64 }),
     mentions: Type.Array(MessageActorSchema, { maxItems: 64 }),
     trigger: InboundTriggerSchema,
     receivedAt: IsoTimestampSchema,
@@ -80,4 +86,4 @@ export type OutboundMessage = Static<typeof OutboundMessageSchema>;
 
 export const parseInboundMessage = createParser(InboundMessageSchema, "InboundMessage");
 export const parseOutboundMessage = createParser(OutboundMessageSchema, "OutboundMessage");
-export type { ContentBlock };
+export type { InboundContentBlock };

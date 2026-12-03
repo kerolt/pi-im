@@ -30,6 +30,7 @@ export function readOptionalString(row: Row, column: string): string | undefined
 
 export function toSessionBinding(row: Row): SessionBinding {
   const threadId = readOptionalString(row, "thread_id");
+  const personaDefinition = readOptionalString(row, "persona_definition");
 
   return {
     targetKey: readString(row, "target_key"),
@@ -41,6 +42,7 @@ export function toSessionBinding(row: Row): SessionBinding {
     sessionFile: readString(row, "session_file"),
     personaId: readString(row, "persona_id"),
     personaSnapshot: readString(row, "persona_snapshot"),
+    ...(personaDefinition === undefined ? {} : { personaDefinition }),
     createdAt: readString(row, "created_at"),
     updatedAt: readString(row, "updated_at"),
   };
@@ -64,6 +66,7 @@ export function toTurn(row: Row): Turn {
   const startedAt = readOptionalString(row, "started_at");
   const finishedAt = readOptionalString(row, "finished_at");
   const error = readOptionalString(row, "error");
+  const payloadJson = readOptionalString(row, "payload_json");
 
   return {
     id: readString(row, "id"),
@@ -76,5 +79,6 @@ export function toTurn(row: Row): Turn {
     ...(startedAt === undefined ? {} : { startedAt }),
     ...(finishedAt === undefined ? {} : { finishedAt }),
     ...(error === undefined ? {} : { error }),
+    ...(payloadJson === undefined ? {} : { payloadJson }),
   };
 }

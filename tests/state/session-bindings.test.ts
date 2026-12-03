@@ -74,6 +74,25 @@ describe("SessionBindingRepository", () => {
     expect(store.bindings.findByTargetKey(targetKey)).toBeUndefined();
   });
 
+  it("保存完整的人格定义快照", () => {
+    const personaDefinition = JSON.stringify({
+      id: "support-engineer",
+      name: "支持工程师",
+      systemPrompt: "你是负责构建问题的支持工程师。",
+      skills: ["alpha"],
+    });
+
+    store.bindings.upsert(bindingInput({ personaDefinition }));
+
+    expect(store.bindings.require(targetKey).personaDefinition).toBe(personaDefinition);
+  });
+
+  it("旧绑定没有完整定义时保持缺省", () => {
+    store.bindings.upsert(bindingInput());
+
+    expect(store.bindings.require(targetKey).personaDefinition).toBeUndefined();
+  });
+
   it("查询不存在的绑定时 require 直接报错", () => {
     expect(() => store.bindings.require("missing")).toThrow("会话绑定不存在：missing");
   });

@@ -188,4 +188,69 @@ describe("TurnRepository 查询", () => {
     expect(store.turns.countByState("queued")).toBe(2);
     expect(store.turns.countByState("running")).toBe(0);
   });
+
+  it("保存入站消息负载", () => {
+    const payload = JSON.stringify({ eventId: "evt_01", text: "入站内容" });
+    store.turns.enqueue(turnInput({ payloadJson: payload }));
+
+    expect(store.turns.require("turn_01").payloadJson).toBe(payload);
+  });
+
+  it("按最早任务时间列出有排队任务的目标键", () => {
+    store.inboundEvents.insert(inboundEvent({ eventId: "evt_02" }));
+    store.turns.enqueue(turnInput({ id: "turn_late", eventId: "evt_02", targetKey: "target-b" }));
+    store.turns.enqueue(
+      turnInput({ id: "turn_early", createdAt: "2026-12-03T08:30:01.000Z", targetKey: "target-a" }),
+    );
+
+    expect(store.turns.listQueuedTargets()).toEqual([
+      { targetKey: "target-a", createdAt: "2026-12-03T08:30:01.000Z" },
+      { targetKey: "target-b", createdAt: expect.any(String) },
+    ]);
+  });
+});
+
+describe("unknown 阻塞与显式处理", () => {
+  it("存在 unknown 时不领取后续任务", () => {
+    store.inboundEvents.insert(inboundEvent({ eventId: "evt_02" }));
+    store.turns.enqueue(turnInput());
+    store.turns.claimNext(targetKey);
+    store.turns.updateState("turn_01", "unknown", { error: "结果未知" });
+    store.turns.enqueue(turnInput({ id: "turn_02", eventId: "evt_02" }));
+
+    expect(store.turns.claimNext(targetKey)).toBeUndefined();
+  });
+
+  it("丢弃 unknown 后解除阻塞", () => {
+    store.inboundEvents.insert(inboundEvent({ eventId: "evt_02" }));
+    store.turns.enqueue(turnInput());
+    store.turns.claimNext(targetKey);
+    store.turns.updateState("turn_01", "unknown");
+    store.turns.enqueue(turnInput({ id: "turn_02", eventId: "evt_02" }));
+
+    const resolved = store.turns.resolveUnknown("turn_01", "discard");
+
+    expect(resolved.state).toBe("cancelled");
+    expect(store.turns.claimNext(targetKey)?.id).toBe("turn_02");
+  });
+
+  it("重试 unknown 会重新排队", () => {
+    store.turns.enqueue(turnInput());
+    store.turns.claimNext(targetKey);
+    store.turns.updateState("turn_01", "unknown");
+
+    const resolved = store.turns.resolveUnknown("turn_01", "retry");
+
+    expect(resolved.state).toBe("queued");
+    expect(resolved.startedAt).toBeUndefined();
+    expect(store.turns.claimNext(targetKey)?.id).toBe("turn_01");
+  });
+
+  it("只能显式处理 unknown 任务", () => {
+    store.turns.enqueue(turnInput());
+
+    expect(() => store.turns.resolveUnknown("turn_01", "discard")).toThrow(
+      "只有 unknown 任务可以显式处理：turn_01",
+    );
+  });
 });
