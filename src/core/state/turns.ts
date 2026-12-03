@@ -1,7 +1,7 @@
-import type { DatabaseSync } from 'node:sqlite'
-import { StateError } from './errors.js'
-import { type Row, toTurn } from './rows.js'
-import { nowIso } from './time.js'
+import type { DatabaseSync } from "node:sqlite";
+import { StateError } from "./errors.js";
+import { type Row, toTurn } from "./rows.js";
+import { nowIso } from "./time.js";
 import {
   assertTurnTransition,
   type EnqueueTurnInput,
@@ -9,23 +9,23 @@ import {
   type TurnFinalState,
   type TurnState,
   type TurnUpdateOptions,
-} from './types.js'
+} from "./types.js";
 
 const COLUMNS =
-  'id, bot_id, event_id, target_key, state, created_at, updated_at, started_at, finished_at, error'
+  "id, bot_id, event_id, target_key, state, created_at, updated_at, started_at, finished_at, error";
 
-const INTERRUPTED_ERROR = '进程重启时 Turn 正在执行，结果未知'
+const INTERRUPTED_ERROR = "进程重启时 Turn 正在执行，结果未知";
 
 /** 任务仓储。每个目标键拥有独立的排队任务，领取时按创建顺序串行执行。 */
 export class TurnRepository {
-  readonly #db: DatabaseSync
+  readonly #db: DatabaseSync;
 
   constructor(db: DatabaseSync) {
-    this.#db = db
+    this.#db = db;
   }
 
   enqueue(input: EnqueueTurnInput): Turn {
-    const now = input.createdAt ?? nowIso()
+    const now = input.createdAt ?? nowIso();
 
     this.#db
       .prepare(
@@ -34,9 +34,9 @@ export class TurnRepository {
           VALUES (?, ?, ?, ?, 'queued', ?, ?)
         `,
       )
-      .run(input.id, input.botId, input.eventId, input.targetKey, now, now)
+      .run(input.id, input.botId, input.eventId, input.targetKey, now, now);
 
-    return this.require(input.id)
+    return this.require(input.id);
   }
 
   /**
@@ -44,15 +44,15 @@ export class TurnRepository {
    * 同一目标键已有运行中任务时返回 `undefined`，保证会话串行执行。
    */
   claimNext(targetKey: string): Turn | undefined {
-    let claimedId: string | undefined
+    let claimedId: string | undefined;
 
-    this.#db.exec('BEGIN IMMEDIATE')
+    this.#db.exec("BEGIN IMMEDIATE");
     try {
       const running = this.#db
         .prepare(
           `SELECT 1 AS running FROM turns WHERE target_key = ? AND state = 'running' LIMIT 1`,
         )
-        .get(targetKey)
+        .get(targetKey);
 
       if (running === undefined) {
         const row = this.#db
@@ -64,11 +64,11 @@ export class TurnRepository {
               LIMIT 1
             `,
           )
-          .get(targetKey)
+          .get(targetKey);
 
         if (row !== undefined) {
-          const turn = toTurn(row)
-          const now = nowIso()
+          const turn = toTurn(row);
+          const now = nowIso();
 
           const result = this.#db
             .prepare(
@@ -78,23 +78,23 @@ export class TurnRepository {
                 WHERE id = ? AND state = 'queued'
               `,
             )
-            .run(now, now, turn.id)
+            .run(now, now, turn.id);
 
           if (Number(result.changes) !== 1) {
-            throw new StateError(`Turn 领取失败，状态已变化：${turn.id}`)
+            throw new StateError(`Turn 领取失败，状态已变化：${turn.id}`);
           }
 
-          claimedId = turn.id
+          claimedId = turn.id;
         }
       }
 
-      this.#db.exec('COMMIT')
+      this.#db.exec("COMMIT");
     } catch (error) {
-      this.#db.exec('ROLLBACK')
-      throw error
+      this.#db.exec("ROLLBACK");
+      throw error;
     }
 
-    return claimedId === undefined ? undefined : this.require(claimedId)
+    return claimedId === undefined ? undefined : this.require(claimedId);
   }
 
   /**
@@ -102,11 +102,11 @@ export class TurnRepository {
    * 更新语句带原状态条件，避免与并发写入产生竞态。
    */
   updateState(id: string, state: TurnFinalState, options: TurnUpdateOptions = {}): Turn {
-    const existing = this.require(id)
-    assertTurnTransition(existing.state, state)
+    const existing = this.require(id);
+    assertTurnTransition(existing.state, state);
 
-    const now = nowIso()
-    const error = options.error ?? existing.error ?? null
+    const now = nowIso();
+    const error = options.error ?? existing.error ?? null;
 
     const result = this.#db
       .prepare(
@@ -116,49 +116,49 @@ export class TurnRepository {
           WHERE id = ? AND state = ?
         `,
       )
-      .run(state, now, error, now, id, existing.state)
+      .run(state, now, error, now, id, existing.state);
 
     if (Number(result.changes) !== 1) {
-      throw new StateError(`Turn 状态已变化，更新被拒绝：${id}`)
+      throw new StateError(`Turn 状态已变化，更新被拒绝：${id}`);
     }
 
-    return this.require(id)
+    return this.require(id);
   }
 
   find(id: string): Turn | undefined {
-    const row = this.#db.prepare(`SELECT ${COLUMNS} FROM turns WHERE id = ?`).get(id)
+    const row = this.#db.prepare(`SELECT ${COLUMNS} FROM turns WHERE id = ?`).get(id);
 
-    return row === undefined ? undefined : toTurn(row)
+    return row === undefined ? undefined : toTurn(row);
   }
 
   require(id: string): Turn {
-    const turn = this.find(id)
+    const turn = this.find(id);
 
     if (turn === undefined) {
-      throw new StateError(`Turn 不存在：${id}`)
+      throw new StateError(`Turn 不存在：${id}`);
     }
 
-    return turn
+    return turn;
   }
 
   listByTarget(targetKey: string): Turn[] {
     return this.#db
       .prepare(`SELECT ${COLUMNS} FROM turns WHERE target_key = ? ORDER BY created_at, id`)
       .all(targetKey)
-      .map((row: Row) => toTurn(row))
+      .map((row: Row) => toTurn(row));
   }
 
   listByState(state: TurnState): Turn[] {
     return this.#db
       .prepare(`SELECT ${COLUMNS} FROM turns WHERE state = ? ORDER BY created_at, id`)
       .all(state)
-      .map((row: Row) => toTurn(row))
+      .map((row: Row) => toTurn(row));
   }
 
   countByState(state: TurnState): number {
-    const row = this.#db.prepare('SELECT COUNT(*) AS count FROM turns WHERE state = ?').get(state)
+    const row = this.#db.prepare("SELECT COUNT(*) AS count FROM turns WHERE state = ?").get(state);
 
-    return Number(row?.count ?? 0)
+    return Number(row?.count ?? 0);
   }
 
   /**
@@ -166,7 +166,7 @@ export class TurnRepository {
    * 排队中的任务保持原状，等网关重新调度。
    */
   recoverInterruptedTurns(): number {
-    const now = nowIso()
+    const now = nowIso();
     const result = this.#db
       .prepare(
         `
@@ -178,8 +178,8 @@ export class TurnRepository {
           WHERE state = 'running'
         `,
       )
-      .run(INTERRUPTED_ERROR, now, now)
+      .run(INTERRUPTED_ERROR, now, now);
 
-    return Number(result.changes)
+    return Number(result.changes);
   }
 }

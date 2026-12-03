@@ -1,21 +1,21 @@
-import type { Dirent } from 'node:fs'
-import { readdir, readFile } from 'node:fs/promises'
-import { basename, extname, join } from 'node:path'
-import matter from 'gray-matter'
+import type { Dirent } from "node:fs";
+import { readdir, readFile } from "node:fs/promises";
+import { basename, extname, join } from "node:path";
+import matter from "gray-matter";
 import {
   type PersonaFrontmatter,
   type PersonaPreset,
   parsePersonaFrontmatter,
   parsePersonaPreset,
-} from '../domain/persona.js'
-import { PersonaError } from './errors.js'
+} from "../domain/persona.js";
+import { PersonaError } from "./errors.js";
 
-const PERSONA_EXTENSION = '.md'
+const PERSONA_EXTENSION = ".md";
 
 /** 已加载的人格文件，保留路径用于报错和索引。 */
 export interface PersonaFile {
-  readonly filePath: string
-  readonly preset: PersonaPreset
+  readonly filePath: string;
+  readonly preset: PersonaPreset;
 }
 
 /**
@@ -23,21 +23,21 @@ export interface PersonaFile {
  * 错误信息同时给出两个文件的路径。
  */
 export function indexPersonas(files: readonly PersonaFile[]): Map<string, PersonaPreset> {
-  const presets = new Map<string, PersonaPreset>()
-  const origins = new Map<string, string>()
+  const presets = new Map<string, PersonaPreset>();
+  const origins = new Map<string, string>();
 
   for (const { filePath, preset } of files) {
-    const existing = origins.get(preset.id)
+    const existing = origins.get(preset.id);
 
     if (existing !== undefined) {
-      throw new PersonaError(filePath, `ID ${preset.id} 与 ${existing} 重复`)
+      throw new PersonaError(filePath, `ID ${preset.id} 与 ${existing} 重复`);
     }
 
-    origins.set(preset.id, filePath)
-    presets.set(preset.id, preset)
+    origins.set(preset.id, filePath);
+    presets.set(preset.id, preset);
   }
 
-  return presets
+  return presets;
 }
 
 /**
@@ -45,24 +45,24 @@ export function indexPersonas(files: readonly PersonaFile[]): Map<string, Person
  * 文件名必须与 Frontmatter ID 一致，正文不能为空。
  */
 export async function loadPersonaFile(filePath: string): Promise<PersonaPreset> {
-  const raw = await readFile(filePath, 'utf8')
-  const document = parseDocument(filePath, raw)
-  const frontmatter = parseFrontmatter(filePath, document.data)
+  const raw = await readFile(filePath, "utf8");
+  const document = parseDocument(filePath, raw);
+  const frontmatter = parseFrontmatter(filePath, document.data);
 
-  const fileId = basename(filePath, extname(filePath))
+  const fileId = basename(filePath, extname(filePath));
   if (frontmatter.id !== fileId) {
-    throw new PersonaError(filePath, `Frontmatter ID ${frontmatter.id} 与文件名 ${fileId} 不一致`)
+    throw new PersonaError(filePath, `Frontmatter ID ${frontmatter.id} 与文件名 ${fileId} 不一致`);
   }
 
-  const systemPrompt = document.content.trim()
-  if (systemPrompt === '') {
-    throw new PersonaError(filePath, '正文为空')
+  const systemPrompt = document.content.trim();
+  if (systemPrompt === "") {
+    throw new PersonaError(filePath, "正文为空");
   }
 
   try {
-    return parsePersonaPreset({ ...frontmatter, systemPrompt })
+    return parsePersonaPreset({ ...frontmatter, systemPrompt });
   } catch (error) {
-    throw new PersonaError(filePath, '内容不符合 PersonaPreset', { cause: error })
+    throw new PersonaError(filePath, "内容不符合 PersonaPreset", { cause: error });
   }
 }
 
@@ -71,52 +71,52 @@ export async function loadPersonaFile(filePath: string): Promise<PersonaPreset> 
  * 目录不存在时返回空集合，ID 重复或任一文件解析失败直接报错。
  */
 export async function loadPersonas(personasDir: string): Promise<Map<string, PersonaPreset>> {
-  const files = await listPersonaFiles(personasDir)
-  const loaded: PersonaFile[] = []
+  const files = await listPersonaFiles(personasDir);
+  const loaded: PersonaFile[] = [];
 
   for (const filePath of files) {
-    loaded.push({ filePath, preset: await loadPersonaFile(filePath) })
+    loaded.push({ filePath, preset: await loadPersonaFile(filePath) });
   }
 
-  return indexPersonas(loaded)
+  return indexPersonas(loaded);
 }
 
 async function listPersonaFiles(personasDir: string): Promise<string[]> {
-  let entries: Dirent[]
+  let entries: Dirent[];
 
   try {
-    entries = await readdir(personasDir, { withFileTypes: true })
+    entries = await readdir(personasDir, { withFileTypes: true });
   } catch (error) {
     if (isMissingPath(error)) {
-      return []
+      return [];
     }
-    throw error
+    throw error;
   }
 
   return entries
     .filter((entry) => entry.isFile() && entry.name.endsWith(PERSONA_EXTENSION))
     .map((entry) => join(personasDir, entry.name))
-    .sort()
+    .sort();
 }
 
 function parseDocument(filePath: string, raw: string): { data: unknown; content: string } {
   try {
     // 传入选项同时关闭 gray-matter 的内部缓存，保证同一内容每次解析结果一致。
-    const parsed = matter(raw, { language: 'yaml' })
-    return { data: parsed.data, content: parsed.content }
+    const parsed = matter(raw, { language: "yaml" });
+    return { data: parsed.data, content: parsed.content };
   } catch (error) {
-    throw new PersonaError(filePath, 'Frontmatter 解析失败', { cause: error })
+    throw new PersonaError(filePath, "Frontmatter 解析失败", { cause: error });
   }
 }
 
 function parseFrontmatter(filePath: string, data: unknown): PersonaFrontmatter {
   try {
-    return parsePersonaFrontmatter(data)
+    return parsePersonaFrontmatter(data);
   } catch (error) {
-    throw new PersonaError(filePath, 'Frontmatter 不符合 PersonaFrontmatter', { cause: error })
+    throw new PersonaError(filePath, "Frontmatter 不符合 PersonaFrontmatter", { cause: error });
   }
 }
 
 function isMissingPath(error: unknown): boolean {
-  return typeof error === 'object' && error !== null && 'code' in error && error.code === 'ENOENT'
+  return typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
 }

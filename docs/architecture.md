@@ -170,6 +170,8 @@ botId + channel + tenantOrDomain + chatId + threadId
 
 人格通过 `DefaultResourceLoader.appendSystemPromptOverride()` 注入。模型、工作区和访问策略属于 Bot 配置。
 
+运行时只加载 agent directory 中的全局 extensions、skills、prompts 和 MCP 配置。工作区加载 `AGENTS.md` 等上下文文件，项目本地扩展和技能保持关闭。
+
 ## 持久化
 
 | 数据 | 位置 |

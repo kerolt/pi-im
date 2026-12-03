@@ -1,16 +1,16 @@
-import type { Static, TSchema } from 'typebox'
-import { Compile } from 'typebox/compile'
+import type { Static, TSchema } from "typebox";
+import { Compile } from "typebox/compile";
 
 /**
  * 契约校验失败。网关在数据进入系统的位置直接抛出，由调用方决定终止范围。
  */
 export class ContractError extends Error {
-  readonly details: readonly string[]
+  readonly details: readonly string[];
 
   constructor(message: string, details: readonly string[]) {
-    super(`${message}：${details.join('；')}`)
-    this.name = 'ContractError'
-    this.details = details
+    super(`${message}：${details.join("；")}`);
+    this.name = "ContractError";
+    this.details = details;
   }
 }
 
@@ -22,24 +22,24 @@ export function createParser<T extends TSchema>(
   schema: T,
   label: string,
 ): (value: unknown) => Static<T> {
-  const validator = Compile(schema)
+  const validator = Compile(schema);
 
   return (value: unknown): Static<T> => {
     if (validator.Check(value)) {
-      return value
+      return value;
     }
 
     const details = validator
       .Errors(value)
-      .map((error) => `${error.instancePath === '' ? '/' : error.instancePath}: ${error.message}`)
+      .map((error) => `${error.instancePath === "" ? "/" : error.instancePath}: ${error.message}`);
 
-    throw new ContractError(`${label} 校验失败`, details)
-  }
+    throw new ContractError(`${label} 校验失败`, details);
+  };
 }
 
 /** 校验结果版本，供需要返回布尔值的调用方使用。 */
 export function createChecker<T extends TSchema>(schema: T): (value: unknown) => boolean {
-  const validator = Compile(schema)
+  const validator = Compile(schema);
 
-  return (value: unknown): boolean => validator.Check(value)
+  return (value: unknown): boolean => validator.Check(value);
 }

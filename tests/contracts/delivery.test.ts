@@ -1,72 +1,72 @@
-import { describe, expect, it } from 'vitest'
-import { parseDeliveryReceipt, parseDeliveryUpdate } from '../../src/core/contracts/delivery.js'
-import { outboundMessage, target } from '../fixtures.js'
+import { describe, expect, it } from "vitest";
+import { parseDeliveryReceipt, parseDeliveryUpdate } from "../../src/core/contracts/delivery.js";
+import { outboundMessage, target } from "../fixtures.js";
 
 const baseReceipt = {
-  id: 'rcpt_01',
+  id: "rcpt_01",
   target,
-  createdAt: '2026-12-03T08:31:00Z',
-}
+  createdAt: "2026-12-03T08:31:00Z",
+};
 
-describe('DeliveryReceipt', () => {
-  it('接受成功的回执', () => {
-    const receipt = { ...baseReceipt, status: 'delivered', platformMessageId: 'om_5678' }
-    expect(parseDeliveryReceipt(receipt).status).toBe('delivered')
-  })
+describe("DeliveryReceipt", () => {
+  it("接受成功的回执", () => {
+    const receipt = { ...baseReceipt, status: "delivered", platformMessageId: "om_5678" };
+    expect(parseDeliveryReceipt(receipt).status).toBe("delivered");
+  });
 
-  it('要求成功回执携带平台消息 ID', () => {
-    expect(() => parseDeliveryReceipt({ ...baseReceipt, status: 'delivered' })).toThrow(
-      'DeliveryReceipt 校验失败',
-    )
-  })
+  it("要求成功回执携带平台消息 ID", () => {
+    expect(() => parseDeliveryReceipt({ ...baseReceipt, status: "delivered" })).toThrow(
+      "DeliveryReceipt 校验失败",
+    );
+  });
 
-  it('接受明确失败的回执', () => {
+  it("接受明确失败的回执", () => {
     const receipt = {
       ...baseReceipt,
-      status: 'failed',
-      error: { code: 'invalid_param', message: 'chat_id 不存在' },
-    }
+      status: "failed",
+      error: { code: "invalid_param", message: "chat_id 不存在" },
+    };
 
-    expect(parseDeliveryReceipt(receipt).status).toBe('failed')
-  })
+    expect(parseDeliveryReceipt(receipt).status).toBe("failed");
+  });
 
-  it('要求失败回执携带错误说明', () => {
-    expect(() => parseDeliveryReceipt({ ...baseReceipt, status: 'failed' })).toThrow(
-      'DeliveryReceipt 校验失败',
-    )
-  })
+  it("要求失败回执携带错误说明", () => {
+    expect(() => parseDeliveryReceipt({ ...baseReceipt, status: "failed" })).toThrow(
+      "DeliveryReceipt 校验失败",
+    );
+  });
 
-  it('接受结果未知的回执', () => {
-    expect(parseDeliveryReceipt({ ...baseReceipt, status: 'unknown' }).status).toBe('unknown')
-  })
+  it("接受结果未知的回执", () => {
+    expect(parseDeliveryReceipt({ ...baseReceipt, status: "unknown" }).status).toBe("unknown");
+  });
 
-  it('拒绝未定义的状态', () => {
-    expect(() => parseDeliveryReceipt({ ...baseReceipt, status: 'pending' })).toThrow(
-      'DeliveryReceipt 校验失败',
-    )
-  })
-})
+  it("拒绝未定义的状态", () => {
+    expect(() => parseDeliveryReceipt({ ...baseReceipt, status: "pending" })).toThrow(
+      "DeliveryReceipt 校验失败",
+    );
+  });
+});
 
-describe('DeliveryUpdate', () => {
-  it('接受流式更新', () => {
+describe("DeliveryUpdate", () => {
+  it("接受流式更新", () => {
     const update = {
       target,
-      platformMessageId: 'om_5678',
+      platformMessageId: "om_5678",
       blocks: outboundMessage.blocks,
       final: false,
-    }
+    };
 
-    expect(parseDeliveryUpdate(update).final).toBe(false)
-  })
+    expect(parseDeliveryUpdate(update).final).toBe(false);
+  });
 
-  it('允许清空内容', () => {
-    const update = { target, platformMessageId: 'om_5678', blocks: [], final: false }
-    expect(parseDeliveryUpdate(update).blocks).toHaveLength(0)
-  })
+  it("允许清空内容", () => {
+    const update = { target, platformMessageId: "om_5678", blocks: [], final: false };
+    expect(parseDeliveryUpdate(update).blocks).toHaveLength(0);
+  });
 
-  it('拒绝缺少 final 标记的更新', () => {
-    expect(() => parseDeliveryUpdate({ target, platformMessageId: 'om_5678', blocks: [] })).toThrow(
-      'DeliveryUpdate 校验失败',
-    )
-  })
-})
+  it("拒绝缺少 final 标记的更新", () => {
+    expect(() => parseDeliveryUpdate({ target, platformMessageId: "om_5678", blocks: [] })).toThrow(
+      "DeliveryUpdate 校验失败",
+    );
+  });
+});

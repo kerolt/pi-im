@@ -1,11 +1,11 @@
-import type { DatabaseSync } from 'node:sqlite'
-import { StateError } from './errors.js'
-import { type Row, toSessionBinding } from './rows.js'
-import { nowIso } from './time.js'
-import type { SessionBinding, SessionBindingInput } from './types.js'
+import type { DatabaseSync } from "node:sqlite";
+import { StateError } from "./errors.js";
+import { type Row, toSessionBinding } from "./rows.js";
+import { nowIso } from "./time.js";
+import type { SessionBinding, SessionBindingInput } from "./types.js";
 
 const COLUMNS =
-  'target_key, bot_id, channel, tenant_or_domain, chat_id, thread_id, session_file, persona_id, persona_snapshot, created_at, updated_at'
+  "target_key, bot_id, channel, tenant_or_domain, chat_id, thread_id, session_file, persona_id, persona_snapshot, created_at, updated_at";
 
 const UPSERT_SQL = `
   INSERT INTO session_bindings (${COLUMNS})
@@ -20,18 +20,18 @@ const UPSERT_SQL = `
     persona_id = excluded.persona_id,
     persona_snapshot = excluded.persona_snapshot,
     updated_at = excluded.updated_at
-`
+`;
 
 /** 会话绑定仓储。以 `targetKey` 作为唯一键，重复写入视为更新。 */
 export class SessionBindingRepository {
-  readonly #db: DatabaseSync
+  readonly #db: DatabaseSync;
 
   constructor(db: DatabaseSync) {
-    this.#db = db
+    this.#db = db;
   }
 
   upsert(input: SessionBindingInput): SessionBinding {
-    const now = nowIso()
+    const now = nowIso();
 
     this.#db
       .prepare(UPSERT_SQL)
@@ -47,41 +47,41 @@ export class SessionBindingRepository {
         input.personaSnapshot,
         now,
         now,
-      )
+      );
 
-    return this.require(input.targetKey)
+    return this.require(input.targetKey);
   }
 
   findByTargetKey(targetKey: string): SessionBinding | undefined {
     const row = this.#db
       .prepare(`SELECT ${COLUMNS} FROM session_bindings WHERE target_key = ?`)
-      .get(targetKey)
+      .get(targetKey);
 
-    return row === undefined ? undefined : toSessionBinding(row)
+    return row === undefined ? undefined : toSessionBinding(row);
   }
 
   require(targetKey: string): SessionBinding {
-    const binding = this.findByTargetKey(targetKey)
+    const binding = this.findByTargetKey(targetKey);
 
     if (binding === undefined) {
-      throw new StateError(`会话绑定不存在：${targetKey}`)
+      throw new StateError(`会话绑定不存在：${targetKey}`);
     }
 
-    return binding
+    return binding;
   }
 
   list(): SessionBinding[] {
     return this.#db
       .prepare(`SELECT ${COLUMNS} FROM session_bindings ORDER BY target_key`)
       .all()
-      .map((row: Row) => toSessionBinding(row))
+      .map((row: Row) => toSessionBinding(row));
   }
 
   delete(targetKey: string): boolean {
     const result = this.#db
-      .prepare('DELETE FROM session_bindings WHERE target_key = ?')
-      .run(targetKey)
+      .prepare("DELETE FROM session_bindings WHERE target_key = ?")
+      .run(targetKey);
 
-    return Number(result.changes) > 0
+    return Number(result.changes) > 0;
   }
 }

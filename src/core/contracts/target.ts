@@ -1,6 +1,6 @@
-import { type Static, Type } from 'typebox'
-import { BotIdSchema, ChannelIdSchema, IdentifierSchema } from './primitives.js'
-import { createParser } from './validation.js'
+import { type Static, Type } from "typebox";
+import { BotIdSchema, ChannelIdSchema, IdentifierSchema } from "./primitives.js";
+import { createParser } from "./validation.js";
 
 /**
  * 主动投递目标。字段与架构中的会话路由键一致：
@@ -17,13 +17,13 @@ export const DeliveryTargetSchema = Type.Object(
     threadId: Type.Optional(IdentifierSchema),
   },
   { additionalProperties: false },
-)
+);
 
-export type DeliveryTarget = Static<typeof DeliveryTargetSchema>
+export type DeliveryTarget = Static<typeof DeliveryTargetSchema>;
 
-export const parseDeliveryTarget = createParser(DeliveryTargetSchema, 'DeliveryTarget')
+export const parseDeliveryTarget = createParser(DeliveryTargetSchema, "DeliveryTarget");
 
-const KEY_SEPARATOR = '\u0001'
+const KEY_SEPARATOR = "\u0001";
 
 /**
  * 把投递目标展开为字符串键，用于会话绑定、队列归属和去重索引。
@@ -35,8 +35,8 @@ export function deliveryTargetKey(target: DeliveryTarget): string {
     target.channel,
     target.tenantOrDomain,
     target.chatId,
-    target.threadId ?? '',
-  ]
+    target.threadId ?? "",
+  ];
 
-  return segments.join(KEY_SEPARATOR)
+  return segments.join(KEY_SEPARATOR);
 }

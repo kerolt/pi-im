@@ -1,9 +1,9 @@
-import { type Static, Type } from 'typebox'
-import { createParser } from '../contracts/validation.js'
-import { BotSchema } from '../domain/bot.js'
+import { type Static, Type } from "typebox";
+import { createParser } from "../contracts/validation.js";
+import { BotSchema } from "../domain/bot.js";
 
 /** 配置文件格式版本。字段含义变化时递增。 */
-export const CONFIG_SCHEMA_VERSION = 1
+export const CONFIG_SCHEMA_VERSION = 1;
 
 /** 网关运行时限制。全局并发上限同时约束模型请求与工具执行。 */
 export const RuntimeConfigSchema = Type.Object(
@@ -11,9 +11,9 @@ export const RuntimeConfigSchema = Type.Object(
     maxConcurrentTurns: Type.Integer({ minimum: 1, maximum: 64 }),
   },
   { additionalProperties: false },
-)
+);
 
-export type RuntimeConfig = Static<typeof RuntimeConfigSchema>
+export type RuntimeConfig = Static<typeof RuntimeConfigSchema>;
 
 /**
  * `~/.pi/agent/im/config.json` 的内容。
@@ -26,11 +26,11 @@ export const PiImConfigSchema = Type.Object(
     bots: Type.Array(BotSchema, { maxItems: 64 }),
   },
   { additionalProperties: false },
-)
+);
 
-export type PiImConfig = Static<typeof PiImConfigSchema>
+export type PiImConfig = Static<typeof PiImConfigSchema>;
 
-export const parsePiImConfig = createParser(PiImConfigSchema, 'PiImConfig')
+export const parsePiImConfig = createParser(PiImConfigSchema, "PiImConfig");
 
 /** 默认配置：没有机器人，并发上限为 4。 */
 export function defaultPiImConfig(): PiImConfig {
@@ -38,5 +38,5 @@ export function defaultPiImConfig(): PiImConfig {
     schemaVersion: CONFIG_SCHEMA_VERSION,
     runtime: { maxConcurrentTurns: 4 },
     bots: [],
-  }
+  };
 }

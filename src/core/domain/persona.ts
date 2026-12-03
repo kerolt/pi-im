@@ -1,6 +1,6 @@
-import { type Static, Type } from 'typebox'
-import { IsoTimestampSchema, PersonaPresetIdSchema } from '../contracts/primitives.js'
-import { createParser } from '../contracts/validation.js'
+import { type Static, Type } from "typebox";
+import { IsoTimestampSchema, PersonaPresetIdSchema } from "../contracts/primitives.js";
+import { createParser } from "../contracts/validation.js";
 
 /**
  * 人格文件 Frontmatter。文件位于 `~/.pi/agent/im/personas/*.md`，
@@ -13,9 +13,9 @@ export const PersonaFrontmatterSchema = Type.Object(
     description: Type.Optional(Type.String({ maxLength: 1024 })),
   },
   { additionalProperties: false },
-)
+);
 
-export type PersonaFrontmatter = Static<typeof PersonaFrontmatterSchema>
+export type PersonaFrontmatter = Static<typeof PersonaFrontmatterSchema>;
 
 /**
  * 机器人人格定义。会话创建时记录内容快照，
@@ -37,9 +37,9 @@ export const PersonaPresetSchema = Type.Object(
     updatedAt: Type.Optional(IsoTimestampSchema),
   },
   { additionalProperties: false },
-)
+);
 
-export type PersonaPreset = Static<typeof PersonaPresetSchema>
+export type PersonaPreset = Static<typeof PersonaPresetSchema>;
 
-export const parsePersonaPreset = createParser(PersonaPresetSchema, 'PersonaPreset')
-export const parsePersonaFrontmatter = createParser(PersonaFrontmatterSchema, 'PersonaFrontmatter')
+export const parsePersonaPreset = createParser(PersonaPresetSchema, "PersonaPreset");
+export const parsePersonaFrontmatter = createParser(PersonaFrontmatterSchema, "PersonaFrontmatter");

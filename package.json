@@ -22,6 +22,7 @@
     "format": "biome format --write ."
   },
   "dependencies": {
+    "@earendil-works/pi-coding-agent": "1.7.0",
     "gray-matter": "^4.0.3",
     "typebox": "^1.4.7"
   },

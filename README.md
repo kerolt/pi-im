@@ -2,7 +2,7 @@
 
 `pi-im` 是独立的后台网关命令，通过 Pi SDK 管理会话，通过消息渠道适配器连接飞书。
 
-当前仓库已完成基础工程、公共契约、领域配置、配置与凭据加载、人格文件加载以及 SQLite 状态库。网关、渠道、CLI、Pi runtime 与 Web 模块尚未实现。
+当前仓库已完成基础工程、公共契约、领域配置、配置与凭据加载、人格文件加载、SQLite 状态库以及 Pi SDK 会话运行时。网关、渠道、CLI 与 Web 模块尚未实现。
 
 ## 环境要求
 
@@ -29,13 +29,14 @@ src/
 │   ├── config/        # 路径、配置、凭据加载
 │   ├── persona/       # Markdown 人格加载
 │   ├── state/         # SQLite 状态库、迁移与恢复记录
-│   └── runtime/       # 会话运行时，目录名称已预留
+│   └── runtime/       # Pi SDK 会话运行时
 tests/
 ├── contracts/
 ├── domain/
 ├── config/
 ├── persona/
 ├── state/
+├── runtime/
 └── fixtures.ts
 ```
 
@@ -116,6 +117,23 @@ Frontmatter 保存 `id`、`name` 和可选的 `description`，正文是人格系
 - `turns`：`enqueue`、`claimNext`、`updateState`、`find`、`listByTarget`、`listByState`、`countByState`、`recoverInterruptedTurns`
 
 启动恢复调用 `store.recoverAfterRestart()`：排队任务保留，运行中的任务标记为 `unknown` 并记录错误说明，返回标记数量与剩余排队数量。`store.info()` 返回 Schema 版本、日志模式、外键状态与 `busy_timeout`，供后续 `status` 与 `doctor` 使用。
+
+## 会话运行时
+
+运行时直接使用 `@earendil-works/pi-coding-agent` 1.7.0。`PiRuntime` 在整个进程内共享一个 `ModelRuntime`，每个聊天通过 `openSession()` 创建独立的 `AgentSession`。
+
+会话文件保存在 `<agentDir>/im/sessions`：新建时由 `SessionManager` 生成文件，恢复时传入 `sessionFile` 重新打开同一会话。Bot 的 `model` 省略时使用 Pi 默认模型，指定时按 `provider` 与 `id` 解析，模型不可用直接报错。
+
+资源加载通过 `DefaultResourceLoader` 完成：
+
+- 加载 agent directory 中的全局 extensions、skills、prompts 与 MCP 配置。
+- 显式加入 `codemode`、`tool_search` 和 MCP 三个内置扩展。
+- 工作区项目信任保持关闭，工作区 `.pi/extensions` 与项目本地资源不会加载。
+- IM 运行环境说明与人格快照追加到系统提示。
+
+`SessionHandle` 提供 `submit`、`steer`、`abort`、`compact`、`setModel`、`setThinkingLevel`、`subscribe` 和 `dispose`。`submit` 在会话忙碌时直接拒绝，由网关决定排队还是插话；`setModel` 与 `setThinkingLevel` 只影响当前会话，不写入全局默认值。`subscribe` 把 SDK 事件转换为 `text_delta`、`tool_start`、`tool_end`、`settled` 和 `error` 五种事件，全部订阅取消后断开 SDK 事件订阅。
+
+运行时测试使用真实 Pi SDK、真实临时 agent directory 与真实扩展文件，不发起模型网络请求。
 
 ## 构建
 

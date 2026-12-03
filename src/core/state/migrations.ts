@@ -1,11 +1,11 @@
-import type { DatabaseSync } from 'node:sqlite'
-import { StateError } from './errors.js'
-import { nowIso } from './time.js'
+import type { DatabaseSync } from "node:sqlite";
+import { StateError } from "./errors.js";
+import { nowIso } from "./time.js";
 
 export interface Migration {
-  version: number
-  name: string
-  statements: readonly string[]
+  version: number;
+  name: string;
+  statements: readonly string[];
 }
 
 const MIGRATIONS_TABLE_SQL = `
@@ -14,13 +14,13 @@ const MIGRATIONS_TABLE_SQL = `
     name TEXT NOT NULL,
     applied_at TEXT NOT NULL
   ) STRICT
-`
+`;
 
 /** 版本化迁移。只允许追加新版本，不修改已经发布的迁移。 */
 export const MIGRATIONS: readonly Migration[] = [
   {
     version: 1,
-    name: 'initial_state',
+    name: "initial_state",
     statements: [
       `
         CREATE TABLE session_bindings (
@@ -83,7 +83,7 @@ export const MIGRATIONS: readonly Migration[] = [
   },
   {
     version: 2,
-    name: 'single_running_turn',
+    name: "single_running_turn",
     statements: [
       `
         CREATE UNIQUE INDEX turns_one_running_per_target
@@ -92,72 +92,72 @@ export const MIGRATIONS: readonly Migration[] = [
       `,
     ],
   },
-]
+];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS.reduce(
   (latest, migration) => Math.max(latest, migration.version),
   0,
-)
+);
 
 /**
  * 依次执行尚未应用的迁移。每个迁移在独立事务中执行并记录版本，
  * 重复调用不会重复执行。数据库版本不兼容时直接拒绝打开。
  */
 export function applyMigrations(db: DatabaseSync): number {
-  assertMigrationOrder()
-  db.exec(MIGRATIONS_TABLE_SQL)
+  assertMigrationOrder();
+  db.exec(MIGRATIONS_TABLE_SQL);
 
   const appliedVersions = db
-    .prepare('SELECT version FROM schema_migrations ORDER BY version')
+    .prepare("SELECT version FROM schema_migrations ORDER BY version")
     .all()
-    .map((row) => Number(row.version))
+    .map((row) => Number(row.version));
 
-  assertCompatibleVersions(appliedVersions)
+  assertCompatibleVersions(appliedVersions);
 
-  const applied = new Set(appliedVersions)
+  const applied = new Set(appliedVersions);
   const record = db.prepare(
-    'INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)',
-  )
+    "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
+  );
 
   for (const migration of MIGRATIONS) {
     if (applied.has(migration.version)) {
-      continue
+      continue;
     }
 
-    db.exec('BEGIN IMMEDIATE')
+    db.exec("BEGIN IMMEDIATE");
     try {
       for (const statement of migration.statements) {
-        db.exec(statement)
+        db.exec(statement);
       }
-      record.run(migration.version, migration.name, nowIso())
-      db.exec('COMMIT')
+      record.run(migration.version, migration.name, nowIso());
+      db.exec("COMMIT");
     } catch (error) {
-      db.exec('ROLLBACK')
-      throw error
+      db.exec("ROLLBACK");
+      throw error;
     }
   }
 
-  return currentSchemaVersion(db)
+  return currentSchemaVersion(db);
 }
 
 /** 当前已应用的最大迁移版本，未初始化时返回 0。 */
 export function currentSchemaVersion(db: DatabaseSync): number {
-  const row = db.prepare('SELECT MAX(version) AS version FROM schema_migrations').get()
-  const version = row?.version
+  const row = db.prepare("SELECT MAX(version) AS version FROM schema_migrations").get();
+  const version = row?.version;
 
-  return typeof version === 'number' ? version : 0
+  return typeof version === "number" ? version : 0;
 }
 
 function assertMigrationOrder(): void {
-  let previous = 0
+  let previous = 0;
 
   for (const migration of MIGRATIONS) {
     if (migration.version !== previous + 1) {
       throw new StateError(
         `迁移版本必须从 1 开始连续递增，出现 ${migration.version}（前一个为 ${previous}）`,
-      )
+      );
     }
-    previous = migration.version
+    previous = migration.version;
   }
 }
 
@@ -166,28 +166,28 @@ function assertMigrationOrder(): void {
  * 和不连续的已应用版本都直接拒绝，避免在新程序上误用旧库或反之。
  */
 function assertCompatibleVersions(appliedVersions: readonly number[]): void {
-  const known = new Set(MIGRATIONS.map((migration) => migration.version))
-  const databaseVersion = appliedVersions.reduce((latest, version) => Math.max(latest, version), 0)
+  const known = new Set(MIGRATIONS.map((migration) => migration.version));
+  const databaseVersion = appliedVersions.reduce((latest, version) => Math.max(latest, version), 0);
 
   for (const version of appliedVersions) {
     if (known.has(version)) {
-      continue
+      continue;
     }
 
     if (version > LATEST_SCHEMA_VERSION) {
       throw new StateError(
         `状态库版本 ${databaseVersion} 高于程序支持版本 ${LATEST_SCHEMA_VERSION}，请升级 pi-im`,
-      )
+      );
     }
 
-    throw incompatibleVersionError(`状态库包含未知迁移版本 ${version}`, databaseVersion)
+    throw incompatibleVersionError(`状态库包含未知迁移版本 ${version}`, databaseVersion);
   }
 
   for (const [index, version] of appliedVersions.entries()) {
-    const expected = index + 1
+    const expected = index + 1;
 
     if (version !== expected) {
-      throw incompatibleVersionError(`状态库迁移版本不连续，缺少版本 ${expected}`, databaseVersion)
+      throw incompatibleVersionError(`状态库迁移版本不连续，缺少版本 ${expected}`, databaseVersion);
     }
   }
 }
@@ -195,5 +195,5 @@ function assertCompatibleVersions(appliedVersions: readonly number[]): void {
 function incompatibleVersionError(detail: string, databaseVersion: number): StateError {
   return new StateError(
     `${detail}（数据库版本 ${databaseVersion}，程序支持版本 ${LATEST_SCHEMA_VERSION}）`,
-  )
+  );
 }
