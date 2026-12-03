@@ -9,6 +9,16 @@
 - Node.js 24
 - pnpm 12
 
+### 代理与飞书连接
+
+Node 生态的 HTTP 客户端会读取 `HTTP_PROXY` 与 `HTTPS_PROXY` 环境变量。如果代理规则不能到达飞书域名，连接会在 TLS 阶段中断。需要把飞书域名加入 `NO_PROXY`：
+
+```bash
+export NO_PROXY="$NO_PROXY,open.feishu.cn,larksuite.com"
+```
+
+连接失败时错误信息只保留可读说明、平台返回码与 HTTP 状态码，不会包含请求体中的 `app_id` 与 `app_secret`。
+
 ## 常用脚本
 
 | 命令 | 作用 |

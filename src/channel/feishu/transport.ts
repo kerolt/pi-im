@@ -10,6 +10,8 @@ import {
   type SendResult,
 } from "@larksuiteoapi/node-sdk";
 
+import { FeishuTransportError, toFeishuTransportError, withTransportError } from "./errors.js";
+
 export interface FeishuStreamController {
   readonly messageId: string;
   append(chunk: string): Promise<void>;
@@ -68,70 +70,85 @@ export function createRealFeishuTransport(options: LarkChannelOptions): FeishuTr
 
 export function wrapLarkChannel(channel: LarkChannel): FeishuTransport {
   return {
-    connect: () => channel.connect(),
-    disconnect: () => channel.disconnect(),
+    connect: () => withTransportError("飞书连接", () => channel.connect()),
+    disconnect: () => withTransportError("飞书断开", () => channel.disconnect()),
     subscribe: (handlers) =>
       channel.on({
         message: handlers.message,
         ...(handlers.cardAction === undefined ? {} : { cardAction: handlers.cardAction }),
-        ...(handlers.error === undefined ? {} : { error: handlers.error }),
+        ...(handlers.error === undefined
+          ? {}
+          : {
+              error: (error: unknown) =>
+                handlers.error?.(toFeishuTransportError(error, "飞书渠道")),
+            }),
         ...(handlers.reconnecting === undefined ? {} : { reconnecting: handlers.reconnecting }),
         ...(handlers.reconnected === undefined ? {} : { reconnected: handlers.reconnected }),
       }),
-    send: (to, input, options) => channel.send(to, input, options),
+    send: (to, input, options) =>
+      withTransportError("飞书发送", () => channel.send(to, input, options)),
     stream: (to, producer, options) =>
-      channel.stream(to, { markdown: (controller) => producer(controller) }, options),
-    downloadMessageResource: async (messageId, fileKey, type) => {
-      const response = await channel.rawClient.im.v1.messageResource.get({
-        params: { type },
-        path: { message_id: messageId, file_key: fileKey },
-      });
-      const chunks: Buffer[] = [];
+      withTransportError("飞书流式发送", () =>
+        channel.stream(to, { markdown: (controller) => producer(controller) }, options),
+      ),
+    downloadMessageResource: (messageId, fileKey, type) =>
+      withTransportError("飞书读取消息资源", async () => {
+        const response = await channel.rawClient.im.v1.messageResource.get({
+          params: { type },
+          path: { message_id: messageId, file_key: fileKey },
+        });
+        const chunks: Buffer[] = [];
 
-      for await (const chunk of response.getReadableStream()) {
-        chunks.push(Buffer.from(chunk as Uint8Array));
-      }
+        for await (const chunk of response.getReadableStream()) {
+          chunks.push(Buffer.from(chunk as Uint8Array));
+        }
 
-      return Buffer.concat(chunks);
-    },
-    getMessage: async (messageId) => {
-      const response = await channel.rawClient.im.v1.message.get({
-        path: { message_id: messageId },
-      });
-      const sender = response.data?.items?.[0]?.sender;
+        return Buffer.concat(chunks);
+      }),
+    getMessage: (messageId) =>
+      withTransportError("飞书读取被回复消息", async () => {
+        const response = await channel.rawClient.im.v1.message.get({
+          path: { message_id: messageId },
+        });
+        const sender = response.data?.items?.[0]?.sender;
 
-      return sender === undefined
-        ? undefined
-        : {
-            ...(sender.id === undefined ? {} : { senderId: sender.id }),
-            ...(sender.sender_type === undefined ? {} : { senderType: sender.sender_type }),
-          };
-    },
+        return sender === undefined
+          ? undefined
+          : {
+              ...(sender.id === undefined ? {} : { senderId: sender.id }),
+              ...(sender.sender_type === undefined ? {} : { senderType: sender.sender_type }),
+            };
+      }),
     botOpenId: () => channel.botIdentity?.openId,
-    probeBot: async () => {
-      const response = await channel.rawClient.request<{
-        code?: number;
-        msg?: string;
-        bot?: { open_id?: string; app_name?: string };
-      }>({ url: "/open-apis/bot/v3/info", method: "GET" });
-      const body = unwrapResponse(response);
+    probeBot: () =>
+      withTransportError("飞书自检", async () => {
+        const response = await channel.rawClient.request<{
+          code?: number;
+          msg?: string;
+          bot?: { open_id?: string; app_name?: string };
+        }>({ url: "/open-apis/bot/v3/info", method: "GET" });
+        const body = unwrapResponse(response);
 
-      if (body.code !== 0) {
-        throw new Error(`飞书返回 ${body.code}：${body.msg ?? "未知错误"}`);
-      }
+        if (body.code !== 0) {
+          throw new FeishuTransportError(
+            `自检失败：${body.msg ?? "未知错误"}${body.code === undefined ? "" : `（平台码 ${body.code}）`}`,
+            body.code === undefined ? {} : { code: body.code },
+          );
+        }
 
-      const openId = body.bot?.open_id;
+        const openId = body.bot?.open_id;
 
-      if (openId === undefined || openId === "") {
-        throw new Error("飞书未返回机器人 open_id");
-      }
+        if (openId === undefined || openId === "") {
+          throw new FeishuTransportError("自检失败：飞书未返回机器人 open_id");
+        }
 
-      return {
-        openId,
-        ...(body.bot?.app_name === undefined ? {} : { name: body.bot.app_name }),
-      };
-    },
-    updateCard: (messageId, card) => channel.updateCard(messageId, card),
+        return {
+          openId,
+          ...(body.bot?.app_name === undefined ? {} : { name: body.bot.app_name }),
+        };
+      }),
+    updateCard: (messageId, card) =>
+      withTransportError("飞书更新卡片", () => channel.updateCard(messageId, card)),
     connectionState: () => channel.getConnectionStatus()?.state,
   };
 }

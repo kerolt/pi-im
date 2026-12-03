@@ -38,6 +38,7 @@ import {
   cardInputOf,
   parseCardActionValue,
 } from "./card.js";
+import { FeishuTransportError } from "./errors.js";
 import { createRealFeishuTransport, type FeishuTransport } from "./transport.js";
 
 const CHANNEL_ID = "feishu";
@@ -596,7 +597,15 @@ function unknownReceipt(
   };
 }
 
-function errorDetailOf(error: unknown): { code?: string; message: string } {
+/** 失败回执中的错误信息，只保留转换后的说明与平台码。 */
+export function errorDetailOf(error: unknown): { code?: string; message: string } {
+  if (error instanceof FeishuTransportError) {
+    return {
+      ...(error.code === undefined ? {} : { code: String(error.code) }),
+      message: error.message,
+    };
+  }
+
   if (error instanceof LarkChannelError) {
     return { code: error.code, message: error.message };
   }
