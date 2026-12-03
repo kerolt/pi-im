@@ -16,9 +16,9 @@ import { ControlError } from "../../src/core/control/errors.js";
 import {
   assertAttachmentsReadable,
   buildSendMessage,
-  resolveSendTarget,
   type SendBody,
 } from "../../src/core/control/send.js";
+import { resolveDeliveryTarget } from "../../src/core/control/target.js";
 import { type CliFixture, createCliFixture } from "../cli/fixtures.js";
 
 let fixture: CliFixture;
@@ -124,6 +124,18 @@ function post(
 }
 
 describe("目标推导", () => {
+  /** 用例按配置文件组织，解析器接收 Bot 列表。 */
+  function resolveSendTarget(input: {
+    config: PiImConfig;
+    bindings: Parameters<typeof resolveDeliveryTarget>[0]["bindings"];
+    request: Parameters<typeof resolveDeliveryTarget>[0]["request"];
+  }) {
+    return resolveDeliveryTarget({
+      bots: input.config.bots,
+      bindings: input.bindings,
+      request: input.request,
+    });
+  }
   const config: PiImConfig = {
     schemaVersion: 1,
     runtime: { maxConcurrentTurns: 1 },

@@ -89,6 +89,23 @@ export class SessionRouter {
     return handle !== undefined || binding !== undefined;
   }
 
+  /**
+   * 只释放一个目标键的会话缓存，保留绑定记录。
+   * 供绑定变更后让下一条消息重新按新绑定打开会话。
+   */
+  evict(targetKey: string): boolean {
+    const handle = this.#handles.get(targetKey);
+
+    if (handle === undefined) {
+      return false;
+    }
+
+    handle.dispose();
+    this.#handles.delete(targetKey);
+
+    return true;
+  }
+
   async #open(bot: Bot, message: InboundMessage, targetKey: string): Promise<SessionHandle> {
     const binding = this.#state.bindings.findByTargetKey(targetKey);
     const persona =

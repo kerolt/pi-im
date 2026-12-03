@@ -9,6 +9,7 @@ import type { TurnResolutionAction } from "../state/types.js";
 import { ControlError } from "./errors.js";
 import { parseSendBody } from "./send.js";
 import type { ControlService } from "./service.js";
+import { parseBindSessionBody, parseUnbindSessionBody } from "./sessions.js";
 
 const MAX_BODY_BYTES = 256 * 1024;
 
@@ -180,6 +181,20 @@ export class ControlServer {
         const body = parseSendBody(parseBodyValue(raw));
 
         return service.send(body);
+      }
+
+      if (path === "/v1/sessions/bind") {
+        const raw = await readBody(request);
+        const body = parseBindSessionBody(parseBodyValue(raw));
+
+        return service.bindSession(body);
+      }
+
+      if (path === "/v1/sessions/unbind") {
+        const raw = await readBody(request);
+        const body = parseUnbindSessionBody(parseBodyValue(raw));
+
+        return service.unbindSession(body);
       }
 
       const turnId = matchPath(path, /^\/v1\/turns\/unknown\/([^/]+)\/resolve$/);

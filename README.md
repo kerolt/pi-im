@@ -205,6 +205,7 @@ CLI 使用 Commander.js，包内提供 `pi-im` 命令：
 - `pi-im bot list | show <id>`。
 - `pi-im persona list | show <id>`。
 - `pi-im session list | show <id>`。
+- `pi-im session bind | unbind`：把聊天绑定到已有 Pi 会话文件或解除绑定，通过控制服务执行；绑定后人格按 Bot 当前默认人格写入快照，同一会话文件不能被两个聊天共用。
 - `pi-im start | stop | restart`：操作已安装的 systemd 用户服务。
 - `pi-im logs [--lines <n>]`：读取 journald 中当前单元的最近记录。
 - `pi-im send --bot <id> --chat <chatId> [--thread] [--tenant] [--text|--text-file] [--image] [--file]`：通过运行中的服务主动发送消息，支持文本、图片与文件附件。

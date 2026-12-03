@@ -1,7 +1,88 @@
 import type { SessionSummary } from "../../core/control/types.js";
-import { CliError, controlRequest } from "../client.js";
+import type { SessionBindingSummary } from "../../core/gateway/session-binding.js";
+import { CliError, controlRequest, isControlUnavailable } from "../client.js";
 import { printJson } from "../io.js";
 import { type ControlCommandOptions, displayTargetKey, printFields } from "./common.js";
+
+export interface SessionBindOptions extends ControlCommandOptions {
+  bot: string;
+  chat: string;
+  thread?: string;
+  tenant?: string;
+  sessionFile: string;
+}
+
+/** 绑定已有会话文件。控制服务未运行时直接报错，不回落磁盘。 */
+export async function sessionBindCommand(options: SessionBindOptions): Promise<void> {
+  const summary = await postSession<SessionBindingSummary>(options, "/v1/sessions/bind", {
+    botId: options.bot,
+    chatId: options.chat,
+    ...(options.thread === undefined ? {} : { threadId: options.thread }),
+    ...(options.tenant === undefined ? {} : { tenantOrDomain: options.tenant }),
+    sessionFile: options.sessionFile,
+  });
+
+  printBinding(options, summary, "已绑定会话");
+}
+
+export interface SessionUnbindOptions extends ControlCommandOptions {
+  bot: string;
+  chat: string;
+  thread?: string;
+  tenant?: string;
+}
+
+/** 解除会话绑定；绑定不存在时控制接口返回 404。 */
+export async function sessionUnbindCommand(options: SessionUnbindOptions): Promise<void> {
+  const summary = await postSession<SessionBindingSummary>(options, "/v1/sessions/unbind", {
+    botId: options.bot,
+    chatId: options.chat,
+    ...(options.thread === undefined ? {} : { threadId: options.thread }),
+    ...(options.tenant === undefined ? {} : { tenantOrDomain: options.tenant }),
+  });
+
+  printBinding(options, summary, "已解除会话绑定");
+}
+
+async function postSession<T>(
+  options: ControlCommandOptions,
+  path: string,
+  body: unknown,
+): Promise<T> {
+  try {
+    return await controlRequest<T>(options.socketPath, path, { method: "POST", body });
+  } catch (error) {
+    if (isControlUnavailable(error)) {
+      throw new CliError(
+        `控制服务未运行（${options.socketPath}），请先启动服务：pi-im start 或 pi-im run`,
+        { code: "control_unavailable" },
+      );
+    }
+
+    throw error;
+  }
+}
+
+function printBinding(
+  options: ControlCommandOptions,
+  summary: SessionBindingSummary,
+  headline: string,
+): void {
+  if (options.json) {
+    printJson(options.io, summary);
+    return;
+  }
+
+  options.io.stdout(headline);
+  printFields(options.io, [
+    ["目标键", displayTargetKey(summary.targetKey)],
+    ["Bot", summary.botId],
+    ["聊天", summary.chatId],
+    ["话题", summary.threadId],
+    ["人格", summary.personaId],
+    ["会话文件", summary.sessionFile],
+  ]);
+}
 
 export async function sessionListCommand(options: ControlCommandOptions): Promise<void> {
   const sessions = await controlRequest<SessionSummary[]>(options.socketPath, "/v1/sessions");

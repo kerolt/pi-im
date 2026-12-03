@@ -4,6 +4,8 @@ import type { PiImConfig } from "../config/schema.js";
 import type { InteractionAnswer, InteractionAnswerOutcome } from "../contracts/interaction.js";
 import { type InboundMessage, parseInboundMessage } from "../contracts/message.js";
 import { deliveryTargetKey } from "../contracts/target.js";
+import { ControlError } from "../control/errors.js";
+import { resolveDeliveryTarget } from "../control/target.js";
 import type { Bot, ModelRef } from "../domain/bot.js";
 import type { PersonaPreset } from "../domain/persona.js";
 import type { RuntimeEvent } from "../runtime/events.js";
@@ -27,6 +29,13 @@ import { buildPromptInput } from "./input.js";
 import { InteractionCoordinator } from "./interactions.js";
 import { SessionRouter } from "./router.js";
 import { TurnScheduler } from "./scheduler.js";
+import {
+  type BindSessionInput,
+  bindingSummary,
+  type SessionBindingSummary,
+  type UnbindSessionInput,
+} from "./session-binding.js";
+import { assertPiSessionFile } from "./session-file.js";
 
 export interface GatewayOptions {
   config: PiImConfig;
@@ -217,6 +226,111 @@ export class Gateway {
   /** 卡片按钮回答：交给交互协调器校验并结算。 */
   answerInteraction(answer: InteractionAnswer): InteractionAnswerOutcome {
     return this.#interactions.answerInteraction(answer);
+  }
+
+  /**
+   * 把一个聊天绑定到已有会话文件。人格按 Bot 当前默认人格写入快照，
+   * 写库成功后释放该目标键的缓存，使下一条消息重新打开会话。
+   */
+  async bindSession(input: BindSessionInput): Promise<SessionBindingSummary> {
+    const bot = this.#requireEnabledBot(input.botId);
+
+    if (!input.sessionFile.startsWith("/")) {
+      throw new ControlError(400, `会话文件必须是绝对路径：${input.sessionFile}`);
+    }
+
+    const target = resolveDeliveryTarget({
+      bots: [...this.#bots.values()],
+      bindings: this.state.bindings.list(),
+      request: input,
+    });
+    const targetKey = deliveryTargetKey(target);
+
+    await assertPiSessionFile(input.sessionFile);
+
+    const existing = this.state.bindings.findByTargetKey(targetKey);
+
+    if (existing !== undefined) {
+      if (existing.sessionFile !== input.sessionFile) {
+        throw new ControlError(409, `目标已绑定其他会话文件：${targetKey}`);
+      }
+
+      return bindingSummary(existing);
+    }
+
+    const occupied = this.state.bindings
+      .list()
+      .find((binding) => binding.sessionFile === input.sessionFile);
+
+    if (occupied !== undefined) {
+      throw new ControlError(409, `会话文件已绑定其他聊天：${occupied.targetKey}`);
+    }
+
+    const persona = this.#personas.get(bot.personaId);
+
+    if (persona === undefined) {
+      throw new GatewayError(`PersonaPreset 不存在：${bot.personaId}`);
+    }
+
+    const binding = this.state.transaction(() =>
+      this.state.bindings.upsert({
+        targetKey,
+        botId: bot.id,
+        channel: target.channel,
+        tenantOrDomain: target.tenantOrDomain,
+        chatId: target.chatId,
+        ...(target.threadId === undefined ? {} : { threadId: target.threadId }),
+        sessionFile: input.sessionFile,
+        personaId: persona.id,
+        personaSnapshot: persona.systemPrompt,
+        personaDefinition: JSON.stringify(persona),
+      }),
+    );
+
+    this.router.evict(targetKey);
+
+    return bindingSummary(binding);
+  }
+
+  /** 解除目标键的会话绑定并释放缓存。绑定不存在时返回 404。 */
+  unbindSession(input: UnbindSessionInput): SessionBindingSummary {
+    this.#requireEnabledBot(input.botId);
+
+    const target = resolveDeliveryTarget({
+      bots: [...this.#bots.values()],
+      bindings: this.state.bindings.list(),
+      request: input,
+    });
+    const targetKey = deliveryTargetKey(target);
+    const binding = this.state.bindings.findByTargetKey(targetKey);
+
+    if (binding === undefined) {
+      throw new ControlError(404, `会话绑定不存在：${targetKey}`);
+    }
+
+    this.state.transaction(() => {
+      if (!this.state.bindings.delete(targetKey)) {
+        throw new GatewayError(`会话绑定删除失败：${targetKey}`);
+      }
+    });
+
+    this.router.evict(targetKey);
+
+    return bindingSummary(binding);
+  }
+
+  #requireEnabledBot(botId: string): Bot {
+    const bot = this.#bots.get(botId);
+
+    if (bot === undefined) {
+      throw new ControlError(404, `Bot 不存在：${botId}`);
+    }
+
+    if (!bot.enabled) {
+      throw new ControlError(409, `Bot 已停用：${bot.id}`);
+    }
+
+    return bot;
   }
 
   subscribe(listener: GatewayEventListener): () => void {

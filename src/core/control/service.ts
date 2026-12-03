@@ -6,16 +6,18 @@ import type { DeliveryReceipt } from "../contracts/delivery.js";
 import type { Bot } from "../domain/bot.js";
 import type { PersonaPreset } from "../domain/persona.js";
 import type { Gateway } from "../gateway/gateway.js";
+import type { SessionBindingSummary } from "../gateway/session-binding.js";
 import type { StateStore } from "../state/store.js";
 import { TURN_STATES, type TurnResolutionAction, type TurnState } from "../state/types.js";
 import { ControlError } from "./errors.js";
 import {
   assertAttachmentsReadable,
   buildSendMessage,
-  resolveSendTarget,
   type SendBody,
   type SendResponse,
 } from "./send.js";
+import type { BindSessionBody, UnbindSessionBody } from "./sessions.js";
+import { resolveDeliveryTarget } from "./target.js";
 import type {
   BotDetail,
   BotSummary,
@@ -161,6 +163,16 @@ export class ControlService {
     return { id: resolved.id, state: resolved.state, targetKey: resolved.targetKey };
   }
 
+  /** 绑定已有 Pi 会话文件；校验与落库由网关完成。 */
+  bindSession(request: BindSessionBody): Promise<SessionBindingSummary> {
+    return this.#gateway.bindSession(request);
+  }
+
+  /** 解除会话绑定。 */
+  unbindSession(request: UnbindSessionBody): SessionBindingSummary {
+    return this.#gateway.unbindSession(request);
+  }
+
   /**
    * 主动投递：使用运行中进程的真实渠道适配器发送，
    * 不创建 Turn，也不写投递回执。
@@ -182,8 +194,8 @@ export class ControlService {
       throw new ControlError(409, `Bot ${bot.id} 的渠道未连接，请先启动服务`);
     }
 
-    const target = resolveSendTarget({
-      config: this.#config,
+    const target = resolveDeliveryTarget({
+      bots: this.#config.bots,
       bindings: this.#state.bindings.list(),
       request,
     });

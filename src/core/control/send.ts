@@ -2,12 +2,10 @@ import { constants } from "node:fs";
 import { access } from "node:fs/promises";
 import { basename } from "node:path";
 import { type Static, Type } from "typebox";
-import type { PiImConfig } from "../config/schema.js";
 import type { ChannelCapabilities } from "../contracts/channel.js";
 import type { OutboundMessage } from "../contracts/message.js";
 import type { DeliveryTarget } from "../contracts/target.js";
 import { createParser } from "../contracts/validation.js";
-import type { SessionBinding } from "../state/types.js";
 import { ControlError } from "./errors.js";
 
 const CHAT_ID = Type.String({ minLength: 1, maxLength: 256 });
@@ -62,64 +60,6 @@ export const parseSendBody = createParser(SendBodySchema, "send 请求");
 export interface SendResponse {
   messageId: string;
   target: DeliveryTarget;
-}
-
-/**
- * 解析投递目标。显式传入 `tenantOrDomain` 时直接使用；
- * 否则按 botId、chatId 与可选 threadId 在会话绑定中查找，
- * 只接受唯一取值，并校验渠道与 Bot 当前渠道一致。
- */
-export function resolveSendTarget(input: {
-  config: PiImConfig;
-  bindings: readonly SessionBinding[];
-  request: Pick<SendBody, "botId" | "chatId" | "threadId" | "tenantOrDomain">;
-}): DeliveryTarget {
-  const bot = input.config.bots.find((candidate) => candidate.id === input.request.botId);
-
-  if (bot === undefined) {
-    throw new ControlError(404, `Bot 不存在：${input.request.botId}`);
-  }
-
-  const base = {
-    botId: bot.id,
-    channel: bot.channel,
-    chatId: input.request.chatId,
-    ...(input.request.threadId === undefined ? {} : { threadId: input.request.threadId }),
-  };
-
-  if (input.request.tenantOrDomain !== undefined) {
-    return { ...base, tenantOrDomain: input.request.tenantOrDomain };
-  }
-
-  const matches = input.bindings.filter(
-    (binding) =>
-      binding.botId === bot.id &&
-      binding.chatId === input.request.chatId &&
-      (input.request.threadId === undefined || binding.threadId === input.request.threadId),
-  );
-  const channels = [...new Set(matches.map((binding) => binding.channel))];
-
-  if (channels.some((channel) => channel !== bot.channel)) {
-    throw new ControlError(
-      400,
-      `目标渠道 ${channels.join("，")} 与 Bot 渠道 ${bot.channel} 不一致`,
-    );
-  }
-
-  const tenants = [...new Set(matches.map((binding) => binding.tenantOrDomain))];
-
-  if (tenants.length === 1) {
-    return { ...base, tenantOrDomain: tenants[0] ?? "" };
-  }
-
-  if (tenants.length > 1) {
-    throw new ControlError(
-      400,
-      `无法据此推导 tenantOrDomain：存在 ${tenants.length} 个取值，请显式传入`,
-    );
-  }
-
-  throw new ControlError(400, "找不到对应的会话绑定，请显式传入 tenantOrDomain");
 }
 
 /** 附件必须存在且可读，错误信息附具体路径。 */

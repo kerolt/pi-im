@@ -23,7 +23,12 @@ import {
   startCommand,
   stopCommand,
 } from "./commands/service.js";
-import { sessionListCommand, sessionShowCommand } from "./commands/session.js";
+import {
+  sessionBindCommand,
+  sessionListCommand,
+  sessionShowCommand,
+  sessionUnbindCommand,
+} from "./commands/session.js";
 import { statusCommand } from "./commands/status.js";
 import { doctorCommand } from "./doctor.js";
 import { type CliIo, systemIo } from "./io.js";
@@ -390,6 +395,67 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
         io,
       });
     });
+
+  session
+    .command("bind")
+    .description("把聊天绑定到已有 Pi 会话文件")
+    .requiredOption("--bot <id>", "Bot ID")
+    .requiredOption("--chat <chatId>", "聊天 ID")
+    .requiredOption("--session <path>", "Pi 会话文件绝对路径")
+    .option("--thread <threadId>", "话题 ID")
+    .option("--tenant <tenantOrDomain>", "租户或域名")
+    .option("--json", "JSON 输出")
+    .action(
+      async (
+        options: CommonOptions & {
+          bot: string;
+          chat: string;
+          session: string;
+          thread?: string;
+          tenant?: string;
+        },
+      ) => {
+        await sessionBindCommand({
+          socketPath: currentSocketPath(agentDir(program, options.agentDir)),
+          bot: options.bot,
+          chat: options.chat,
+          sessionFile: options.session,
+          ...(options.thread === undefined ? {} : { thread: options.thread }),
+          ...(options.tenant === undefined ? {} : { tenant: options.tenant }),
+          json: options.json ?? false,
+          io,
+        });
+      },
+    );
+
+  session
+    .command("unbind")
+    .description("解除会话绑定")
+    .requiredOption("--bot <id>", "Bot ID")
+    .requiredOption("--chat <chatId>", "聊天 ID")
+    .option("--thread <threadId>", "话题 ID")
+    .option("--tenant <tenantOrDomain>", "租户或域名")
+    .option("--json", "JSON 输出")
+    .action(
+      async (
+        options: CommonOptions & {
+          bot: string;
+          chat: string;
+          thread?: string;
+          tenant?: string;
+        },
+      ) => {
+        await sessionUnbindCommand({
+          socketPath: currentSocketPath(agentDir(program, options.agentDir)),
+          bot: options.bot,
+          chat: options.chat,
+          ...(options.thread === undefined ? {} : { thread: options.thread }),
+          ...(options.tenant === undefined ? {} : { tenant: options.tenant }),
+          json: options.json ?? false,
+          io,
+        });
+      },
+    );
 
   return program;
 }
