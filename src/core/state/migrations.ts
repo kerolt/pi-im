@@ -100,6 +100,30 @@ export const MIGRATIONS: readonly Migration[] = [
       "ALTER TABLE session_bindings ADD COLUMN persona_definition TEXT",
     ],
   },
+  {
+    version: 4,
+    name: "delivery_receipts",
+    statements: [
+      `
+        CREATE TABLE delivery_receipts (
+          id TEXT PRIMARY KEY,
+          turn_id TEXT NOT NULL,
+          target_key TEXT NOT NULL,
+          bot_id TEXT NOT NULL,
+          channel TEXT NOT NULL,
+          status TEXT NOT NULL CHECK (status IN ('delivered', 'failed', 'unknown')),
+          platform_message_id TEXT,
+          error TEXT,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY (turn_id) REFERENCES turns (id)
+        ) STRICT
+      `,
+      `
+        CREATE INDEX delivery_receipts_turn
+          ON delivery_receipts (turn_id, created_at)
+      `,
+    ],
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS.reduce(

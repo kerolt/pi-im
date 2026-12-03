@@ -74,9 +74,9 @@ describe("控制接口", () => {
 
     expect(status.gateway.pid).toBe(process.pid);
     expect(status.gateway.startedAt).toMatch(/Z$/);
-    expect(status.channels).toEqual([{ channel: "feishu", state: "not_started" }]);
+    expect(status.channels).toEqual([]);
     expect(status.queue.queued).toBe(0);
-    expect(status.database.schemaVersion).toBe(3);
+    expect(status.database.schemaVersion).toBe(4);
     expect(status.sessions.bindings).toBe(0);
   });
 

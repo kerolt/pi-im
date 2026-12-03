@@ -1,3 +1,4 @@
+import type { ChannelConnectionState } from "../contracts/channel.js";
 import type { Bot } from "../domain/bot.js";
 import type { PersonaPreset } from "../domain/persona.js";
 import type { StateDatabaseInfo, TurnState } from "../state/types.js";
@@ -8,10 +9,13 @@ export interface GatewayStatus {
   uptimeSeconds: number;
 }
 
-/** 渠道占位：当前版本不启动具体渠道连接。 */
+/** 渠道真实运行状态。没有适配器时该渠道不会出现。 */
 export interface ChannelStatus {
+  botId: string;
   channel: string;
-  state: "not_started";
+  state: ChannelConnectionState;
+  detail?: string;
+  updatedAt: string;
 }
 
 export interface StatusResponse {

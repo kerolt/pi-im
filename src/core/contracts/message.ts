@@ -54,6 +54,8 @@ export type InboundTrigger = Static<typeof InboundTriggerSchema>;
 export const InboundMessageSchema = Type.Object(
   {
     eventId: IdentifierSchema,
+    /** 平台消息 ID。出站回复时作为话题内的合法锚点。 */
+    messageId: Type.Optional(IdentifierSchema),
     target: DeliveryTargetSchema,
     conversation: ConversationInfoSchema,
     sender: MessageActorSchema,
@@ -77,7 +79,10 @@ export const OutboundMessageSchema = Type.Object(
   {
     target: DeliveryTargetSchema,
     blocks: Type.Array(OutboundBlockSchema, { minItems: 1, maxItems: 64 }),
+    /** 被引用的平台消息 ID。话题回复中使用同一个锚点开新回复。 */
     replyToMessageId: Type.Optional(IdentifierSchema),
+    /** 在话题内回复时所有内容都进入话题。 */
+    replyInThread: Type.Optional(Type.Boolean()),
   },
   { additionalProperties: false },
 );

@@ -1,0 +1,533 @@
+import { randomUUID } from "node:crypto";
+import { mkdir, writeFile } from "node:fs/promises";
+import { extname, join } from "node:path";
+import type {
+  NormalizedMessage,
+  ResourceType,
+  SendInput,
+  SendOptions,
+} from "@larksuiteoapi/node-sdk";
+import { LarkChannelError, type LarkChannelOptions } from "@larksuiteoapi/node-sdk";
+import { fileTypeFromBuffer } from "file-type";
+import type {
+  ChannelAdapter,
+  ChannelAdapterContext,
+  ChannelCapabilities,
+  ChannelConnectionState,
+  ChannelCredentials,
+  ChannelStatus,
+  ChannelStreamController,
+  ChannelStreamProducer,
+  DeliveryReceipt,
+  DeliveryTarget,
+  InboundContentBlock,
+  InboundMessage,
+  InboundTrigger,
+  MediaSource,
+  OutboundMessage,
+  StreamDeliveryOptions,
+} from "../../core/contracts/index.js";
+import { ContractError } from "../../core/contracts/validation.js";
+import type { Bot } from "../../core/domain/bot.js";
+import { createRealFeishuTransport, type FeishuTransport } from "./transport.js";
+
+const CHANNEL_ID = "feishu";
+const FALLBACK_TENANT = "feishu";
+const FALLBACK_MIME = "application/octet-stream";
+
+export interface FeishuAdapterOptions {
+  /** 入站媒体下载目录，实际文件位于 `<mediaDir>/<botId>/`。 */
+  mediaDir: string;
+  /** 关闭流式时使用整段消息发送。 */
+  streaming?: boolean;
+}
+
+interface RawMessageFields {
+  eventId?: string;
+  tenantKey?: string;
+  senderIsBot?: boolean;
+}
+
+/** 出站多块消息中的一步发送。 */
+export interface OutboundSendStep {
+  readonly input: SendInput;
+  readonly replyTo?: string;
+  readonly replyInThread?: boolean;
+}
+
+/** 飞书渠道适配器。入站使用 SDK 标准化结果，出站使用官方 Stream 能力。 */
+export class FeishuChannelAdapter implements ChannelAdapter {
+  readonly capabilities: ChannelCapabilities;
+  readonly #bot: Bot;
+  readonly #mediaDir: string;
+  readonly #transport: FeishuTransport;
+  #context: ChannelAdapterContext | undefined;
+  #unsubscribe: (() => void) | undefined;
+  #state: ChannelConnectionState = "disconnected";
+  #detail: string | undefined;
+
+  constructor(bot: Bot, credentials: ChannelCredentials, options: FeishuAdapterOptions) {
+    this.#bot = bot;
+    this.#mediaDir = options.mediaDir;
+    this.capabilities = {
+      channel: CHANNEL_ID,
+      threads: true,
+      streaming: options.streaming ?? true,
+      markdown: true,
+      cards: true,
+      media: { image: true, file: true },
+      interactions: [],
+    };
+
+    this.#transport = createRealFeishuTransport(transportOptions(credentials));
+  }
+
+  get botId(): string {
+    return this.#bot.id;
+  }
+
+  async start(context: ChannelAdapterContext): Promise<void> {
+    this.#context = context;
+    this.#unsubscribe = this.#transport.subscribe({
+      message: async (message) => {
+        const inbound = await this.convertInbound(message);
+        await this.#context?.onInboundMessage(inbound);
+      },
+      error: (error) => {
+        this.#state = "failed";
+        this.#detail = errorMessageOf(error);
+      },
+      reconnecting: () => {
+        this.#state = "connecting";
+      },
+      reconnected: () => {
+        this.#state = "connected";
+        this.#detail = undefined;
+      },
+    });
+
+    await this.#transport.connect();
+    this.#state = "connected";
+    this.#detail = undefined;
+  }
+
+  async stop(): Promise<void> {
+    this.#unsubscribe?.();
+    this.#unsubscribe = undefined;
+    await this.#transport.disconnect();
+    this.#state = "disconnected";
+  }
+
+  status(): ChannelStatus {
+    return {
+      state: this.#state,
+      ...(this.#detail === undefined ? {} : { detail: this.#detail }),
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  /** 把 SDK 标准化消息转换为统一入站消息，媒体先下载到本地。 */
+  async convertInbound(message: NormalizedMessage): Promise<InboundMessage> {
+    const raw = readRawFields(message.raw);
+    const blocks = await this.#convertBlocks(message);
+    const text = message.content.trim();
+
+    if ((message.rawContentType === "text" || message.rawContentType === "post") && text !== "") {
+      blocks.unshift({ kind: "text", text });
+    }
+
+    if (blocks.length === 0) {
+      blocks.push({ kind: "text", text: text === "" ? `[${message.rawContentType}]` : text });
+    }
+
+    return {
+      eventId: raw.eventId ?? message.messageId,
+      // 入站消息自身 ID 与被引用消息 ID 分开保存。
+      messageId: message.messageId,
+      target: {
+        botId: this.#bot.id,
+        channel: CHANNEL_ID,
+        tenantOrDomain: raw.tenantKey ?? FALLBACK_TENANT,
+        chatId: message.chatId,
+        ...(message.threadId === undefined ? {} : { threadId: message.threadId }),
+      },
+      conversation: {
+        type:
+          message.chatType === "p2p"
+            ? "direct"
+            : message.threadId === undefined
+              ? "group"
+              : "topic",
+      },
+      sender: {
+        id: message.senderId,
+        ...(message.senderName === undefined ? {} : { name: message.senderName }),
+        isBot: raw.senderIsBot ?? false,
+      },
+      blocks,
+      mentions: message.mentions.map((mention) => ({
+        id: mention.openId ?? mention.userId ?? mention.key,
+        ...(mention.name === undefined ? {} : { name: mention.name }),
+        isBot: mention.isBot ?? false,
+      })),
+      trigger: await this.#triggerOf(message, text),
+      receivedAt: new Date(message.createTime).toISOString(),
+      ...(message.replyToMessageId === undefined
+        ? {}
+        : { replyToMessageId: message.replyToMessageId }),
+      raw: message.raw,
+    };
+  }
+
+  async send(message: OutboundMessage): Promise<DeliveryReceipt> {
+    this.#assertTarget(message.target);
+    let platformMessageId: string | undefined;
+
+    try {
+      const steps = buildOutboundSendSteps(message);
+
+      for (const step of steps) {
+        const result = await this.#transport.send(
+          message.target.chatId,
+          step.input,
+          sendOptionsOf(step),
+        );
+        platformMessageId ??= result.messageId;
+      }
+
+      if (platformMessageId === undefined) {
+        throw new Error("出站消息没有可发送的内容块");
+      }
+
+      return this.#delivered(message.target, platformMessageId);
+    } catch (error) {
+      if (platformMessageId !== undefined) {
+        // 部分块已发出，结果无法回滚，禁止自动重发。
+        return unknownReceipt(message.target, platformMessageId, error);
+      }
+
+      return failureReceipt(message.target, error);
+    }
+  }
+
+  async stream(
+    target: DeliveryTarget,
+    producer: ChannelStreamProducer,
+    options: StreamDeliveryOptions = {},
+  ): Promise<DeliveryReceipt> {
+    this.#assertTarget(target);
+
+    try {
+      const result = await this.#transport.stream(
+        target.chatId,
+        (controller) => producer(wrapController(controller)),
+        sendOptionsOf({
+          input: { text: "" },
+          ...(options.replyToMessageId === undefined ? {} : { replyTo: options.replyToMessageId }),
+          ...(options.replyInThread === true ? { replyInThread: true } : {}),
+        }),
+      );
+
+      return this.#delivered(target, result.messageId);
+    } catch (error) {
+      return failureReceipt(target, error);
+    }
+  }
+
+  /** 发起网络请求前校验投递目标属于当前 Bot。 */
+  #assertTarget(target: DeliveryTarget): void {
+    if (target.botId !== this.#bot.id) {
+      throw new ContractError("投递目标与当前 Bot 不一致", [
+        `目标 Bot：${target.botId}，当前 Bot：${this.#bot.id}`,
+      ]);
+    }
+
+    if (target.channel !== CHANNEL_ID) {
+      throw new ContractError("投递目标与当前渠道不一致", [
+        `目标渠道：${target.channel}，当前渠道：${CHANNEL_ID}`,
+      ]);
+    }
+  }
+
+  async #convertBlocks(message: NormalizedMessage): Promise<InboundContentBlock[]> {
+    const blocks: InboundContentBlock[] = [];
+    const directory = join(this.#mediaDir, this.#bot.id);
+
+    for (const [index, resource] of message.resources.entries()) {
+      const type: ResourceType = resource.type === "image" ? "image" : "file";
+      const buffer = await this.#transport.downloadMessageResource(
+        message.messageId,
+        resource.fileKey,
+        type,
+      );
+      const detected = await fileTypeFromBuffer(buffer);
+      const originalName = resource.fileName ?? `${resource.type}-${resource.fileKey}`;
+      const extension = detected?.ext ?? extname(originalName).replace(/^\./, "");
+      const suffix =
+        extension === "" || originalName.toLowerCase().endsWith(`.${extension.toLowerCase()}`)
+          ? ""
+          : `.${extension}`;
+      // 文件名只使用经过处理的平台输入，不直接使用未过滤字符。
+      const safeName = sanitizeName(
+        originalName === "" ? `${resource.type}-${index}` : originalName,
+      );
+      const fileName = `${sanitizeName(message.messageId)}-${index}-${safeName}${suffix}`;
+      const localPath = join(directory, fileName);
+
+      await mkdir(directory, { recursive: true, mode: 0o700 });
+      await writeFile(localPath, buffer, { mode: 0o600 });
+
+      if (resource.type === "image") {
+        blocks.push({
+          kind: "image",
+          source: { kind: "localPath", path: localPath },
+          mimeType: detected?.mime ?? FALLBACK_MIME,
+        });
+      } else {
+        blocks.push({
+          kind: "file",
+          source: { kind: "localPath", path: localPath },
+          name: safeName,
+          ...(detected === undefined ? {} : { mimeType: detected.mime }),
+          sizeBytes: buffer.length,
+        });
+      }
+    }
+
+    return blocks;
+  }
+
+  async #triggerOf(message: NormalizedMessage, text: string): Promise<InboundTrigger> {
+    const command = /^(\/[A-Za-z0-9_-]+)/.exec(text)?.[1];
+
+    if (command !== undefined) {
+      return { kind: "command", command };
+    }
+
+    if (message.replyToMessageId !== undefined) {
+      if (message.chatType === "p2p") {
+        return { kind: "reply" };
+      }
+
+      // 群聊回复必须确认被回复消息来自当前 Bot，否则继续检查是否 @机器人。
+      if (await this.#isReplyToBot(message.replyToMessageId)) {
+        return { kind: "reply" };
+      }
+
+      if (message.mentionedBot) {
+        return { kind: "mention" };
+      }
+
+      return { kind: "direct" };
+    }
+
+    return message.chatType === "group" && message.mentionedBot
+      ? { kind: "mention" }
+      : { kind: "direct" };
+  }
+
+  async #isReplyToBot(messageId: string): Promise<boolean> {
+    const botOpenId = this.#transport.botOpenId();
+
+    if (botOpenId === undefined) {
+      return false;
+    }
+
+    try {
+      const replied = await this.#transport.getMessage(messageId);
+
+      return replied?.senderId === botOpenId;
+    } catch {
+      return false;
+    }
+  }
+
+  #delivered(target: DeliveryTarget, platformMessageId: string): DeliveryReceipt {
+    return {
+      id: randomUUID(),
+      target,
+      status: "delivered",
+      platformMessageId,
+      createdAt: new Date().toISOString(),
+    };
+  }
+}
+
+/** 把统一出站消息转换为平台发送步骤，只有第一块携带回复目标。 */
+/**
+ * 把统一出站消息转换为平台发送步骤。
+ * 话题回复的每一块都留在原话题内，并使用入站消息 ID 作为锚点；
+ * 非话题消息只有第一块引用目标消息。
+ */
+export function buildOutboundSendSteps(message: OutboundMessage): OutboundSendStep[] {
+  const inThread = message.replyInThread === true && message.replyToMessageId !== undefined;
+
+  return message.blocks.map((block, index) => {
+    const shouldReply = inThread || index === 0;
+
+    if (!shouldReply || message.replyToMessageId === undefined) {
+      return { input: sendInputOf(block) };
+    }
+
+    return {
+      input: sendInputOf(block),
+      replyTo: message.replyToMessageId,
+      ...(inThread ? { replyInThread: true } : {}),
+    };
+  });
+}
+
+function sendOptionsOf(step: OutboundSendStep): SendOptions | undefined {
+  if (step.replyTo === undefined) {
+    return undefined;
+  }
+
+  return {
+    replyTo: step.replyTo,
+    ...(step.replyInThread === true ? { replyInThread: true } : {}),
+  };
+}
+
+function transportOptions(credentials: ChannelCredentials): LarkChannelOptions {
+  const appId = credentials.appId;
+  const appSecret = credentials.appSecret;
+
+  if (
+    typeof appId !== "string" ||
+    appId === "" ||
+    typeof appSecret !== "string" ||
+    appSecret === ""
+  ) {
+    throw new Error("飞书凭据必须包含 appId 与 appSecret");
+  }
+
+  return {
+    appId,
+    appSecret,
+    includeRawEvent: true,
+    safety: { chatQueue: { enabled: false } },
+    policy: { dmMode: "open", requireMention: false, respondToMentionAll: true },
+    // 投递结果未知时不自动重发，由网关与人工处理。
+    outbound: { retry: { maxAttempts: 1 } },
+  };
+}
+
+function readRawFields(raw: unknown): RawMessageFields {
+  if (typeof raw !== "object" || raw === null) {
+    return {};
+  }
+
+  const record = raw as Record<string, unknown>;
+  const sender = record.sender;
+
+  return {
+    ...(typeof record.event_id === "string" ? { eventId: record.event_id } : {}),
+    ...(typeof record.tenant_key === "string" ? { tenantKey: record.tenant_key } : {}),
+    ...(typeof sender === "object" &&
+    sender !== null &&
+    (sender as Record<string, unknown>).sender_type === "app"
+      ? { senderIsBot: true }
+      : {}),
+  };
+}
+
+function sendInputOf(block: OutboundMessage["blocks"][number]): SendInput {
+  switch (block.kind) {
+    case "text":
+      return block.format === "markdown" ? { markdown: block.text } : { text: block.text };
+    case "image":
+      return { image: { source: mediaSourceOf(block.source) } };
+    case "file":
+      return { file: { source: mediaSourceOf(block.source), fileName: block.name } };
+    case "interaction":
+      throw new Error("飞书交互块尚未支持");
+  }
+}
+
+function mediaSourceOf(source: MediaSource): string {
+  if (source.kind === "localPath") {
+    return source.path;
+  }
+
+  if (source.kind === "url") {
+    return source.url;
+  }
+
+  throw new Error("飞书出站媒体只支持本地路径或 URL");
+}
+
+function wrapController(controller: {
+  readonly messageId: string;
+  append(chunk: string): Promise<void>;
+  setContent(content: string): Promise<void>;
+}): ChannelStreamController {
+  let text = "";
+
+  return {
+    messageId: controller.messageId,
+    append: async (chunk) => {
+      // 飞书 SDK 会合并重叠文本。传入完整前缀可保留模型输出的重复片段。
+      text += chunk;
+      await controller.append(text);
+    },
+    setContent: async (content) => {
+      text = content;
+      await controller.setContent(text);
+    },
+  };
+}
+
+function failureReceipt(target: DeliveryTarget, error: unknown): DeliveryReceipt {
+  const base = {
+    id: randomUUID(),
+    target,
+    createdAt: new Date().toISOString(),
+  };
+  const detail = errorDetailOf(error);
+
+  if (error instanceof LarkChannelError) {
+    const definite =
+      error.code === "permission_denied" ||
+      error.code === "format_error" ||
+      error.code === "upload_failed" ||
+      error.code === "target_revoked" ||
+      error.code === "ssrf_blocked";
+
+    return definite
+      ? { ...base, status: "failed", error: detail }
+      : { ...base, status: "unknown", error: detail };
+  }
+
+  return { ...base, status: "failed", error: detail };
+}
+
+function unknownReceipt(
+  target: DeliveryTarget,
+  platformMessageId: string,
+  error: unknown,
+): DeliveryReceipt {
+  return {
+    id: randomUUID(),
+    target,
+    status: "unknown",
+    platformMessageId,
+    error: errorDetailOf(error),
+    createdAt: new Date().toISOString(),
+  };
+}
+
+function errorDetailOf(error: unknown): { code?: string; message: string } {
+  if (error instanceof LarkChannelError) {
+    return { code: error.code, message: error.message };
+  }
+
+  return { message: errorMessageOf(error) };
+}
+
+function errorMessageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function sanitizeName(name: string): string {
+  return name.replace(/[^A-Za-z0-9._-]/g, "_");
+}

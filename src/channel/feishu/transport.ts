@@ -1,0 +1,100 @@
+import {
+  createLarkChannel,
+  type LarkChannel,
+  type LarkChannelOptions,
+  type NormalizedMessage,
+  type ResourceType,
+  type SendInput,
+  type SendOptions,
+  type SendResult,
+} from "@larksuiteoapi/node-sdk";
+
+export interface FeishuStreamController {
+  readonly messageId: string;
+  append(chunk: string): Promise<void>;
+  setContent(content: string): Promise<void>;
+}
+
+export interface FeishuTransportHandlers {
+  message: (message: NormalizedMessage) => void | Promise<void>;
+  error?: (error: unknown) => void;
+  reconnecting?: () => void;
+  reconnected?: () => void;
+}
+
+export interface FeishuMessageSender {
+  senderId?: string;
+  senderType?: string;
+}
+
+/**
+ * 飞书传输层边界。生产环境始终包装官方 `LarkChannel`，
+ * 测试不注入替代实现。
+ */
+export interface FeishuTransport {
+  connect(): Promise<void>;
+  disconnect(): Promise<void>;
+  subscribe(handlers: FeishuTransportHandlers): () => void;
+  send(to: string, input: SendInput, options?: SendOptions): Promise<SendResult>;
+  stream(
+    to: string,
+    producer: (controller: FeishuStreamController) => Promise<void>,
+    options?: SendOptions,
+  ): Promise<SendResult>;
+  /** 通过 im.v1.messageResource.get 读取聊天附件。 */
+  downloadMessageResource(messageId: string, fileKey: string, type: ResourceType): Promise<Buffer>;
+  /** 读取被回复消息的发送者，用于确认群聊回复针对当前 Bot。 */
+  getMessage(messageId: string): Promise<FeishuMessageSender | undefined>;
+  /** 当前 Bot 的 open_id，来自 SDK 连接后的机器人身份。 */
+  botOpenId(): string | undefined;
+  connectionState?(): string | undefined;
+}
+
+export function createRealFeishuTransport(options: LarkChannelOptions): FeishuTransport {
+  return wrapLarkChannel(createLarkChannel(options));
+}
+
+export function wrapLarkChannel(channel: LarkChannel): FeishuTransport {
+  return {
+    connect: () => channel.connect(),
+    disconnect: () => channel.disconnect(),
+    subscribe: (handlers) =>
+      channel.on({
+        message: handlers.message,
+        ...(handlers.error === undefined ? {} : { error: handlers.error }),
+        ...(handlers.reconnecting === undefined ? {} : { reconnecting: handlers.reconnecting }),
+        ...(handlers.reconnected === undefined ? {} : { reconnected: handlers.reconnected }),
+      }),
+    send: (to, input, options) => channel.send(to, input, options),
+    stream: (to, producer, options) =>
+      channel.stream(to, { markdown: (controller) => producer(controller) }, options),
+    downloadMessageResource: async (messageId, fileKey, type) => {
+      const response = await channel.rawClient.im.v1.messageResource.get({
+        params: { type },
+        path: { message_id: messageId, file_key: fileKey },
+      });
+      const chunks: Buffer[] = [];
+
+      for await (const chunk of response.getReadableStream()) {
+        chunks.push(Buffer.from(chunk as Uint8Array));
+      }
+
+      return Buffer.concat(chunks);
+    },
+    getMessage: async (messageId) => {
+      const response = await channel.rawClient.im.v1.message.get({
+        path: { message_id: messageId },
+      });
+      const sender = response.data?.items?.[0]?.sender;
+
+      return sender === undefined
+        ? undefined
+        : {
+            ...(sender.id === undefined ? {} : { senderId: sender.id }),
+            ...(sender.sender_type === undefined ? {} : { senderType: sender.sender_type }),
+          };
+    },
+    botOpenId: () => channel.botIdentity?.openId,
+    connectionState: () => channel.getConnectionStatus()?.state,
+  };
+}

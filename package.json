@@ -26,7 +26,9 @@
   },
   "dependencies": {
     "@earendil-works/pi-coding-agent": "1.7.0",
+    "@larksuiteoapi/node-sdk": "1.77.0",
     "commander": "^15.1.0",
+    "file-type": "^22.3.0",
     "gray-matter": "^4.0.3",
     "typebox": "^1.4.7"
   },

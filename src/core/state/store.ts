@@ -1,5 +1,6 @@
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite";
 import { type OpenStateDatabaseOptions, openStateDatabase } from "./database.js";
+import { DeliveryReceiptRepository } from "./delivery-receipts.js";
 import { StateError } from "./errors.js";
 import { InboundEventRepository } from "./inbound-events.js";
 import { currentSchemaVersion } from "./migrations.js";
@@ -21,6 +22,7 @@ export class StateStore {
   readonly bindings: SessionBindingRepository;
   readonly inboundEvents: InboundEventRepository;
   readonly turns: TurnRepository;
+  readonly deliveryReceipts: DeliveryReceiptRepository;
   readonly #db: DatabaseSync;
 
   private constructor(db: DatabaseSync) {
@@ -28,6 +30,7 @@ export class StateStore {
     this.bindings = new SessionBindingRepository(db);
     this.inboundEvents = new InboundEventRepository(db);
     this.turns = new TurnRepository(db);
+    this.deliveryReceipts = new DeliveryReceiptRepository(db);
   }
 
   /** 打开状态库并执行版本化迁移。 */

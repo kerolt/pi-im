@@ -2,7 +2,7 @@
 
 `pi-im` 是独立的后台网关命令，通过 Pi SDK 管理会话，通过消息渠道适配器连接飞书。
 
-当前仓库已完成基础工程、公共契约、领域配置、配置与凭据加载、人格文件加载、SQLite 状态库、Pi SDK 会话运行时、网关入站与队列，以及控制接口与只读 CLI。飞书渠道、出站投递、systemd 与 Web 模块尚未实现。
+当前仓库已完成基础工程、公共契约、领域配置、配置与凭据加载、人格文件加载、SQLite 状态库、Pi SDK 会话运行时、网关入站与队列、控制接口与只读 CLI，以及飞书渠道与统一投递。交互卡片回答、systemd、配置写入与 Web 模块尚未实现。
 
 ## 环境要求
 
@@ -31,8 +31,11 @@ src/
 │   ├── state/         # SQLite 状态库、迁移与恢复记录
 │   ├── runtime/       # Pi SDK 会话运行时
 │   ├── gateway/       # 入站、访问控制、会话路由与调度
+│   ├── channel/       # 渠道管理器与静态工厂
+│   ├── delivery/      # 统一投递与流式驱动
 │   └── control/       # HTTP/JSON over Unix Socket 控制服务
-├── cli/               # Commander 命令与只读客户端
+├── channel/
+│   └── feishu/        # 飞书渠道适配器
 tests/
 ├── contracts/
 ├── domain/
@@ -41,6 +44,9 @@ tests/
 ├── state/
 ├── runtime/
 ├── gateway/
+├── channel/
+├── delivery/
+├── channel-feishu/
 ├── control/
 ├── cli/
 └── fixtures.ts
@@ -157,6 +163,24 @@ Frontmatter 保存 `id`、`name` 和可选的 `description`，正文是人格系
 网关输出 `GatewayEvent`：`turn_started`、附带 `turnId` 与 `targetKey` 的 `turn_event`，以及 `turn_finished`。终端状态写入集中在唯一出口，状态库写入失败向上抛出；成功、失败与取消分别写入对应 Turn 终态。启动时校验每个 Bot 的 `personaId` 与 `credentialRef` 均存在，缺失直接拒绝启动。
 
 网关测试使用真实 SQLite、真实 `PiRuntime` 与真实 input handler 扩展，不发起模型网络请求。
+
+## 渠道与投递
+
+`ChannelManager` 按静态工厂和启用的 Bot 创建渠道适配器，传递 Bot、凭据、入站回调与交互回调，汇总真实连接状态，并在停止时逆序关闭所有适配器。CLI composition 注册飞书工厂；测试与无渠道场景可以使用空注册表。
+
+飞书适配器使用官方 `@larksuiteoapi/node-sdk` 1.77.0 的 `createLarkChannel()`：凭据字段为 `appId` 与 `appSecret`，关闭 SDK 会话队列，策略接收全部消息，并启用原始事件；`outbound.retry.maxAttempts` 设为 1，遵守结果未知时不重发。入站使用 SDK 标准化结果，覆盖文本、图片、文件、@、话题、回复与命令；聊天附件通过 `im.v1.messageResource.get` 以入站消息 ID 与 fileKey 读取，写入 `<agentDir>/im/media/<botId>`（目录 `0700`、文件 `0600`），媒体类型通过 `file-type` 识别，文件名只使用经过处理的平台输入。群聊回复会通过真实 API 读取被回复消息，确认发送者为当前 Bot；无法确认时仍会检查 @机器人，同时 @ 与引用其他成员时识别为 `mention`。出站支持 Markdown、图片、文件与流式卡片；部分成功时返回 `unknown` 回执并保留已发出的平台消息 ID。
+
+入站同时保留平台消息 ID（`messageId`）与被引用消息 ID（`replyToMessageId`）。话题回复使用入站消息 ID 作为合法锚点并设置 `replyInThread`，首块与后续内容都留在原话题内；非话题消息只有第一块引用目标消息。
+
+`ChannelAdapter` 扩展了 `stream(target, producer, options)` 契约，控制器提供 `append` 与 `setContent`；飞书实现直接调用 SDK 的 `channel.stream()`，不使用轮询模拟流式输出。
+
+`DeliveryService` 订阅 `GatewayEvent`。支持流式的渠道在 `turn_started` 创建流，接收 `text_delta` 片段，并在 `turn_finished` 关闭流。飞书适配器把片段合成 SDK 使用的累计文本。整段投递渠道在结束时发送完整文本，失败和取消会附上通知。迁移 4 建立 `delivery_receipts`，保存 `delivered`、`failed` 和 `unknown` 三种回执。
+
+网关将接收与调度拆开：启动时先允许持久接收并恢复状态库，投递绑定、渠道启动成功后才唤醒恢复队列；停止时先关闭入站与新任务领取，等待正在执行的任务及其投递完成，再断开渠道并关闭状态库。
+
+控制接口的 `status.channels` 返回渠道管理器汇总的真实状态。
+
+测试使用真实 SDK 标准化、真实临时媒体文件、真实 SQLite、真实 `StreamCommandQueue` 与真实 Gateway 事件；入站与出站只测试纯转换，不注入传输替身。真实连接测试在设置 `PI_IM_FEISHU_APP_ID` 与 `PI_IM_FEISHU_APP_SECRET` 前保持跳过，不伪造连接成功。
 
 ## 控制接口与 CLI
 

@@ -40,6 +40,7 @@ export class Gateway {
   readonly #bots: ReadonlyMap<string, Bot>;
   readonly #listeners = new Set<GatewayEventListener>();
   #started = false;
+  #scheduling = false;
 
   constructor(options: GatewayOptions) {
     this.#bots = new Map(options.config.bots.map((bot) => [bot.id, bot]));
@@ -59,19 +60,50 @@ export class Gateway {
     this.inbound = new InboundService({
       bots: this.#bots,
       state: options.state,
-      onAccepted: () => this.scheduler.wake(),
+      onAccepted: () => {
+        // 调度未开启时只持久化，不领取任务。
+        if (this.#scheduling) {
+          this.scheduler.wake();
+        }
+      },
     });
   }
 
-  /** 恢复状态库并启动队列调度。 */
-  start(): void {
+  /**
+   * 开始持久接收入站消息。恢复状态库但暂不调度，
+   * 等渠道与投递就绪后再调用 `resumeScheduling()`。
+   */
+  start(options: { schedule?: boolean } = {}): void {
     if (this.#started) {
       return;
     }
 
     this.#started = true;
     this.state.recoverAfterRestart();
+
+    if (options.schedule ?? true) {
+      this.resumeScheduling();
+    }
+  }
+
+  /** 唤醒调度器并开始领取排队任务。 */
+  resumeScheduling(): void {
+    if (!this.#started) {
+      throw new GatewayError("网关尚未启动");
+    }
+
+    this.#scheduling = true;
     this.scheduler.wake();
+  }
+
+  /**
+   * 关闭入站接收与新任务领取，等待正在执行的任务结束。
+   * 用于停止流程的中间阶段：渠道仍在，投递仍可完成。
+   */
+  async pause(): Promise<void> {
+    this.#started = false;
+    this.#scheduling = false;
+    await this.scheduler.stop();
   }
 
   accept(raw: unknown): InboundAcceptance {
@@ -100,11 +132,12 @@ export class Gateway {
 
   async stop(): Promise<void> {
     try {
-      await this.scheduler.stop();
+      await this.pause();
     } finally {
       this.router.dispose();
       this.#listeners.clear();
       this.#started = false;
+      this.#scheduling = false;
     }
   }
 

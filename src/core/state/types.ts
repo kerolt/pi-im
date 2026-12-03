@@ -98,6 +98,34 @@ export interface TurnUpdateOptions {
   error?: string;
 }
 
+/** 投递回执状态。`unknown` 表示结果无法确认，不得自动重发。 */
+export type DeliveryStatus = "delivered" | "failed" | "unknown";
+
+/** 出站投递回执记录。 */
+export interface DeliveryReceiptRecord {
+  id: string;
+  turnId: string;
+  targetKey: string;
+  botId: string;
+  channel: string;
+  status: DeliveryStatus;
+  platformMessageId?: string;
+  error?: string;
+  createdAt: string;
+}
+
+export interface DeliveryReceiptInput {
+  id: string;
+  turnId: string;
+  targetKey: string;
+  botId: string;
+  channel: string;
+  status: DeliveryStatus;
+  platformMessageId?: string;
+  error?: string;
+  createdAt?: string;
+}
+
 /** 启动恢复结果，用于状态输出与诊断。 */
 export interface RecoveryReport {
   queuedTurns: number;

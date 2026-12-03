@@ -1,3 +1,4 @@
+import { defaultChannelRegistry } from "../channels.js";
 import { type CliIo, printJson } from "../io.js";
 import { startAgentRuntime } from "../setup.js";
 
@@ -9,9 +10,10 @@ export interface RunCommandOptions {
 
 /** 前台运行网关，收到 SIGINT 或 SIGTERM 后优雅关闭。 */
 export async function runCommand(options: RunCommandOptions): Promise<void> {
-  const runtime = await startAgentRuntime(
-    options.agentDir === undefined ? {} : { agentDir: options.agentDir },
-  );
+  const runtime = await startAgentRuntime({
+    ...(options.agentDir === undefined ? {} : { agentDir: options.agentDir }),
+    channelRegistry: defaultChannelRegistry,
+  });
 
   if (options.json) {
     printJson(options.io, { pid: process.pid, socketPath: runtime.socketPath });

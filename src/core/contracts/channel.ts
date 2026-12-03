@@ -4,6 +4,7 @@ import type { DeliveryReceipt, DeliveryUpdate } from "./delivery.js";
 import type { InteractionAnswer, InteractionKind } from "./interaction.js";
 import type { InboundMessage, OutboundMessage } from "./message.js";
 import { ChannelIdSchema, IsoTimestampSchema } from "./primitives.js";
+import type { DeliveryTarget } from "./target.js";
 import { ContractError, createParser } from "./validation.js";
 
 /**
@@ -71,6 +72,22 @@ export interface ChannelAdapterContext {
   readonly onInteractionAnswer: (answer: InteractionAnswer) => Promise<void>;
 }
 
+/** 渠道流式控制器。平台必须提供追加与整体替换两种能力。 */
+export interface ChannelStreamController {
+  readonly messageId: string;
+  /** 追加新的文本片段。 */
+  append(chunk: string): Promise<void>;
+  setContent(content: string): Promise<void>;
+}
+
+/** 流式生产者。适配器创建平台流后调用生产者，由投递层驱动内容。 */
+export type ChannelStreamProducer = (controller: ChannelStreamController) => Promise<void>;
+
+export interface StreamDeliveryOptions {
+  replyToMessageId?: string;
+  replyInThread?: boolean;
+}
+
 /**
  * 消息渠道适配器。每个适配器对应一个 Bot 连接，
  * 负责平台协议与统一消息模型之间的双向转换。
@@ -82,6 +99,12 @@ export interface ChannelAdapter {
   /** 返回当前连接状态，不触发网络请求。 */
   status(): ChannelStatus;
   send(message: OutboundMessage): Promise<DeliveryReceipt>;
+  /** 创建平台流并执行生产者；渠道不支持流式时可以不实现。 */
+  stream?(
+    target: DeliveryTarget,
+    producer: ChannelStreamProducer,
+    options?: StreamDeliveryOptions,
+  ): Promise<DeliveryReceipt>;
   /** 流式更新已经发出的消息；渠道不支持流式时可以不实现。 */
   update?(update: DeliveryUpdate): Promise<DeliveryReceipt>;
 }

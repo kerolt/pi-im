@@ -72,6 +72,6 @@ describe("迁移版本校验", () => {
     const rows = db.prepare("SELECT version FROM schema_migrations ORDER BY version").all();
     db.close();
 
-    expect(rows.map((row) => row.version)).toEqual([2, 3]);
+    expect(rows.map((row) => row.version)).toEqual([2, 3, 4]);
   });
 });

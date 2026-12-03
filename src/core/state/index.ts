@@ -1,4 +1,5 @@
 export * from "./database.js";
+export * from "./delivery-receipts.js";
 export * from "./errors.js";
 export * from "./inbound-events.js";
 export * from "./migrations.js";

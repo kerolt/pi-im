@@ -1,17 +1,26 @@
 import { join } from "node:path";
+import { ChannelManager } from "../core/channel/manager.js";
 import { loadCredentials } from "../core/config/credentials.js";
 import { loadPiImConfig } from "../core/config/loader.js";
 import { type PiImPaths, resolvePiImPaths } from "../core/config/paths.js";
+import type { ChannelAdapterFactory } from "../core/contracts/index.js";
 import { ControlServer, controlSocketPath } from "../core/control/index.js";
 import { ControlService } from "../core/control/service.js";
+import { DeliveryService } from "../core/delivery/service.js";
 import { Gateway } from "../core/gateway/gateway.js";
 import { loadPersonas } from "../core/persona/loader.js";
 import { PiRuntime } from "../core/runtime/runtime.js";
 import { StateStore } from "../core/state/store.js";
 
+export type ChannelRegistryFactory = (
+  paths: PiImPaths,
+) => ReadonlyMap<string, ChannelAdapterFactory>;
+
 export interface AgentRuntimeOptions {
   /** 覆盖 PI_CODING_AGENT_DIR。 */
   agentDir?: string;
+  /** 渠道注册表工厂。缺省时不启动任何渠道。 */
+  channelRegistry?: ChannelRegistryFactory;
 }
 
 export interface AgentRuntime {
@@ -20,17 +29,21 @@ export interface AgentRuntime {
   gateway: Gateway;
   state: StateStore;
   control: ControlServer;
+  channelManager: ChannelManager;
+  delivery: DeliveryService;
   stop(): Promise<void>;
 }
 
 /**
- * 加载配置、凭据、人格、状态库与 PiRuntime，创建网关并启动控制 Socket。
- * 当前版本不启动具体渠道连接。
+ * 加载配置、凭据、人格、状态库与 PiRuntime，创建网关、渠道管理、
+ * 投递服务并启动控制 Socket。
  */
 export async function startAgentRuntime(options: AgentRuntimeOptions = {}): Promise<AgentRuntime> {
   const paths = resolvePaths(options.agentDir);
   let state: StateStore | undefined;
   let gateway: Gateway | undefined;
+  let channelManager: ChannelManager | undefined;
+  let delivery: DeliveryService | undefined;
   let control: ControlServer | undefined;
 
   try {
@@ -43,7 +56,31 @@ export async function startAgentRuntime(options: AgentRuntimeOptions = {}): Prom
     const startedAt = new Date().toISOString();
 
     gateway = new Gateway({ config, state, runtime, personas, credentials });
-    gateway.start();
+    // 先允许持久接收（恢复 running → unknown），暂不调度。
+    gateway.start({ schedule: false });
+
+    delivery = new DeliveryService({
+      state,
+      adapterFor: (botId) => channelManager?.adapterFor(botId),
+    });
+    // 投递在渠道启动前绑定，确保渠道连接期间的入站不会漏投。
+    delivery.attach(gateway);
+
+    channelManager = new ChannelManager({
+      bots: config.bots,
+      credentials,
+      registry: options.channelRegistry?.(paths) ?? new Map(),
+      onInboundMessage: async (message) => {
+        gateway?.accept(message);
+      },
+      onInteractionAnswer: async () => {
+        throw new Error("交互回答尚未实现");
+      },
+    });
+    await channelManager.start();
+
+    // 渠道与其他服务就绪后再唤醒恢复队列。
+    gateway.resumeScheduling();
 
     const service = new ControlService({
       config,
@@ -51,6 +88,7 @@ export async function startAgentRuntime(options: AgentRuntimeOptions = {}): Prom
       credentials,
       state,
       gateway,
+      channelManager,
       startedAt,
     });
     control = new ControlServer({
@@ -59,12 +97,14 @@ export async function startAgentRuntime(options: AgentRuntimeOptions = {}): Prom
     });
     await control.start();
   } catch (error) {
-    await stopResources(control, gateway, state);
+    await stopResources(control, delivery, channelManager, gateway, state);
     throw error;
   }
 
   const readyState = requireDefined(state, "状态库未初始化");
   const readyGateway = requireDefined(gateway, "网关未初始化");
+  const readyManager = requireDefined(channelManager, "渠道管理器未初始化");
+  const readyDelivery = requireDefined(delivery, "投递服务未初始化");
   const readyControl = requireDefined(control, "控制服务未初始化");
 
   let stopped = false;
@@ -75,13 +115,15 @@ export async function startAgentRuntime(options: AgentRuntimeOptions = {}): Prom
     gateway: readyGateway,
     state: readyState,
     control: readyControl,
+    channelManager: readyManager,
+    delivery: readyDelivery,
     async stop(): Promise<void> {
       if (stopped) {
         return;
       }
 
       stopped = true;
-      await stopResources(readyControl, readyGateway, readyState);
+      await stopResources(readyControl, readyDelivery, readyManager, readyGateway, readyState);
     },
   };
 }
@@ -96,17 +138,52 @@ function resolvePaths(agentDir: string | undefined): PiImPaths {
 
 async function stopResources(
   control: ControlServer | undefined,
+  delivery: DeliveryService | undefined,
+  channelManager: ChannelManager | undefined,
   gateway: Gateway | undefined,
   state: StateStore | undefined,
 ): Promise<void> {
+  let failure: unknown;
+  const record = (error: unknown): void => {
+    failure ??= error;
+  };
+
   try {
     await control?.stop();
-  } finally {
-    try {
-      await gateway?.stop();
-    } finally {
-      state?.close();
-    }
+  } catch (error) {
+    record(error);
+  }
+
+  // 先关闭入站与新任务领取，等待正在执行的任务结束。
+  try {
+    await gateway?.pause();
+  } catch (error) {
+    record(error);
+  }
+
+  // 任务结束后再等待投递完成，此时渠道仍可用。
+  try {
+    await delivery?.drain();
+  } catch (error) {
+    record(error);
+  }
+
+  try {
+    await channelManager?.stop();
+  } catch (error) {
+    record(error);
+  }
+
+  try {
+    await gateway?.stop();
+  } catch (error) {
+    record(error);
+  }
+
+  state?.close();
+
+  if (failure !== undefined) {
+    throw failure;
   }
 }
 

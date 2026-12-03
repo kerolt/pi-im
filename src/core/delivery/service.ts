@@ -1,0 +1,277 @@
+import {
+  assertOutboundSupported,
+  type ChannelAdapter,
+  type DeliveryReceipt,
+  type OutboundMessage,
+  type StreamDeliveryOptions,
+} from "../contracts/index.js";
+import { type InboundMessage, parseInboundMessage } from "../contracts/message.js";
+import { deliveryTargetKey } from "../contracts/target.js";
+import type { GatewayEvent, TurnTerminalState } from "../gateway/events.js";
+import type { Gateway } from "../gateway/gateway.js";
+import type { StateStore } from "../state/store.js";
+import { StreamCommandQueue } from "./stream-queue.js";
+
+export interface DeliveryServiceOptions {
+  state: StateStore;
+  /** 按 Bot 查找渠道适配器。 */
+  adapterFor: (botId: string) => ChannelAdapter | undefined;
+}
+
+interface StreamState {
+  readonly queue: StreamCommandQueue;
+  readonly promise: Promise<DeliveryReceipt>;
+}
+
+interface TurnDeliveryContext {
+  readonly message: ReturnType<typeof parseInboundMessage>;
+  readonly adapter: ChannelAdapter;
+  text: string;
+  stream?: StreamState;
+}
+
+/**
+ * 统一投递。订阅 GatewayEvent，把 Turn 的输出转换为渠道消息：
+ * 支持流式的渠道在 turn_started 创建流，结束时关闭并保存回执；
+ * 不支持的渠道在结束时发送完整文本。失败与取消附带明确通知。
+ */
+export class DeliveryService {
+  readonly #state: StateStore;
+  readonly #adapterFor: (botId: string) => ChannelAdapter | undefined;
+  readonly #contexts = new Map<string, TurnDeliveryContext>();
+  readonly #tasks = new Map<string, Promise<void>>();
+  #unsubscribe: (() => void) | undefined;
+
+  constructor(options: DeliveryServiceOptions) {
+    this.#state = options.state;
+    this.#adapterFor = options.adapterFor;
+  }
+
+  attach(gateway: Gateway): () => void {
+    this.#unsubscribe?.();
+    this.#unsubscribe = gateway.subscribe((event) => {
+      void this.handle(event);
+    });
+
+    return () => {
+      this.#unsubscribe?.();
+      this.#unsubscribe = undefined;
+    };
+  }
+
+  /**
+   * 处理网关事件。返回的 Promise 代表本次投递，失败会以未处理拒绝
+   * 暴露给调用方；成功后才从任务表删除。
+   */
+  async handle(event: GatewayEvent): Promise<void> {
+    if (event.type === "turn_started") {
+      this.#start(event.turnId);
+      return;
+    }
+
+    if (event.type === "turn_event") {
+      this.#update(event.turnId, event.event);
+      return;
+    }
+
+    const task = this.#finish(event.turnId, event.state, event.error);
+    this.#tasks.set(event.turnId, task);
+
+    try {
+      await task;
+    } finally {
+      this.#tasks.delete(event.turnId);
+    }
+  }
+
+  /** 等待正在进行的投递完成，内部错误向上抛出。 */
+  async drain(): Promise<void> {
+    while (this.#tasks.size > 0) {
+      await Promise.all(this.#tasks.values());
+    }
+  }
+
+  #start(turnId: string): void {
+    const turn = this.#state.turns.find(turnId);
+
+    if (turn?.payloadJson === undefined) {
+      return;
+    }
+
+    const adapter = this.#adapterFor(turn.botId);
+
+    if (adapter === undefined) {
+      return;
+    }
+
+    const message = parseInboundMessage(JSON.parse(turn.payloadJson));
+    const context: TurnDeliveryContext = { message, adapter, text: "" };
+
+    if (adapter.capabilities.streaming && adapter.stream !== undefined) {
+      const probe: OutboundMessage = {
+        target: message.target,
+        blocks: [
+          {
+            kind: "text",
+            text: " ",
+            format: adapter.capabilities.markdown ? "markdown" : "plain",
+          },
+        ],
+      };
+
+      assertOutboundSupported(probe, adapter.capabilities);
+
+      const queue = new StreamCommandQueue();
+      const stream = adapter.stream.bind(adapter);
+      const promise = stream(
+        message.target,
+        async (controller) => {
+          for await (const command of queue.drain()) {
+            if (command.kind === "append") {
+              await controller.append(command.text);
+            } else {
+              await controller.setContent(command.text);
+            }
+          }
+        },
+        outboundAnchorOf(message),
+      );
+
+      context.stream = { queue, promise };
+    }
+
+    this.#contexts.set(turnId, context);
+  }
+
+  #update(turnId: string, event: Extract<GatewayEvent, { type: "turn_event" }>["event"]): void {
+    if (event.type !== "text_delta") {
+      return;
+    }
+
+    const context = this.#contexts.get(turnId);
+
+    if (context === undefined) {
+      return;
+    }
+
+    context.text += event.delta;
+    context.stream?.queue.push({ kind: "append", text: event.delta });
+  }
+
+  async #finish(turnId: string, state: TurnTerminalState, error?: string): Promise<void> {
+    const context = this.#contexts.get(turnId);
+
+    if (context === undefined) {
+      return;
+    }
+
+    this.#contexts.delete(turnId);
+    const content = composeFinalText(context.text, state, error);
+    const receipt = await this.#deliver(context, content);
+
+    if (receipt === undefined) {
+      return;
+    }
+
+    this.#saveReceipt(turnId, context, receipt);
+  }
+
+  async #deliver(
+    context: TurnDeliveryContext,
+    content: string,
+  ): Promise<DeliveryReceipt | undefined> {
+    if (context.stream !== undefined) {
+      const suffix = content.slice(context.text.length);
+      if (suffix !== "") {
+        context.stream.queue.push({ kind: "append", text: suffix });
+      }
+      context.stream.queue.close();
+
+      return context.stream.promise;
+    }
+
+    if (content === "") {
+      return undefined;
+    }
+
+    const message: OutboundMessage = {
+      target: context.message.target,
+      blocks: [
+        {
+          kind: "text",
+          text: content,
+          format: context.adapter.capabilities.markdown ? "markdown" : "plain",
+        },
+      ],
+      ...outboundAnchorOf(context.message),
+    };
+
+    assertOutboundSupported(message, context.adapter.capabilities);
+
+    return context.adapter.send(message);
+  }
+
+  #saveReceipt(turnId: string, context: TurnDeliveryContext, receipt: DeliveryReceipt): void {
+    const mapped = mapReceiptForStorage(receipt);
+
+    this.#state.deliveryReceipts.insert({
+      id: receipt.id,
+      turnId,
+      targetKey: deliveryTargetKey(context.message.target),
+      botId: context.message.target.botId,
+      channel: receipt.target.channel,
+      ...mapped,
+    });
+  }
+}
+
+/**
+ * 把投递回执映射为仓储字段。`unknown` 也保留已发出的平台消息 ID，
+ * 便于人工核对而不触发自动重发。
+ */
+export function mapReceiptForStorage(receipt: DeliveryReceipt): {
+  status: DeliveryReceipt["status"];
+  platformMessageId?: string;
+  error?: string;
+} {
+  const platformMessageId = receipt.status === "failed" ? undefined : receipt.platformMessageId;
+  const error =
+    receipt.status === "delivered"
+      ? undefined
+      : [receipt.error?.code, receipt.error?.message]
+          .filter((part) => part !== undefined)
+          .join(" ");
+
+  return {
+    status: receipt.status,
+    ...(platformMessageId === undefined || platformMessageId === "" ? {} : { platformMessageId }),
+    ...(error === undefined || error === "" ? {} : { error }),
+  };
+}
+
+/**
+ * 出站引用锚点。话题回复使用入站消息 ID 作为锚点并在话题内回复，
+ * 其他情况引用入站消息或它原本回复的消息。
+ */
+export function outboundAnchorOf(message: InboundMessage): StreamDeliveryOptions {
+  const anchor = message.messageId ?? message.replyToMessageId;
+
+  if (anchor === undefined) {
+    return {};
+  }
+
+  return {
+    replyToMessageId: anchor,
+    ...(message.conversation.type === "topic" ? { replyInThread: true } : {}),
+  };
+}
+
+export function composeFinalText(text: string, state: TurnTerminalState, error?: string): string {
+  if (state === "succeeded") {
+    return text;
+  }
+
+  const notice = state === "cancelled" ? "已取消执行。" : `执行失败：${error ?? "未知错误"}`;
+
+  return text === "" ? notice : `${text}\n\n${notice}`;
+}

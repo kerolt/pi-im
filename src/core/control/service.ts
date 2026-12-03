@@ -1,3 +1,4 @@
+import type { ChannelManager } from "../channel/manager.js";
 import type { ResolvedCredentials } from "../config/credentials.js";
 import type { PiImConfig } from "../config/schema.js";
 import type { Bot } from "../domain/bot.js";
@@ -23,6 +24,7 @@ export interface ControlServiceOptions {
   credentials: ResolvedCredentials;
   state: StateStore;
   gateway: Gateway;
+  channelManager?: ChannelManager;
   startedAt?: string;
 }
 
@@ -36,6 +38,7 @@ export class ControlService {
   readonly #credentials: ResolvedCredentials;
   readonly #state: StateStore;
   readonly #gateway: Gateway;
+  readonly #channelManager: ChannelManager | undefined;
   readonly #startedAt: string;
 
   constructor(options: ControlServiceOptions) {
@@ -44,6 +47,7 @@ export class ControlService {
     this.#credentials = options.credentials;
     this.#state = options.state;
     this.#gateway = options.gateway;
+    this.#channelManager = options.channelManager;
     this.#startedAt = options.startedAt ?? new Date().toISOString();
   }
 
@@ -149,9 +153,7 @@ export class ControlService {
   }
 
   #channels(): ChannelStatus[] {
-    const channels = new Set(this.#config.bots.map((bot) => bot.channel));
-
-    return [...channels].map((channel) => ({ channel, state: "not_started" }));
+    return this.#channelManager?.statuses() ?? [];
   }
 }
 
