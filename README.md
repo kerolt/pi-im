@@ -129,9 +129,10 @@ Frontmatter 保存 `id`、`name` 和可选的 `description`，正文是人格系
 - 加载 agent directory 中的全局 extensions、skills、prompts 与 MCP 配置。
 - 显式加入 `codemode`、`tool_search` 和 MCP 三个内置扩展。
 - 工作区项目信任保持关闭，工作区 `.pi/extensions` 与项目本地资源不会加载。
+- PersonaPreset 的 `skills` 通过 `skillsOverride` 过滤全局技能列表，`tools` 映射为会话的初始工具选择。
 - IM 运行环境说明与人格快照追加到系统提示。
 
-`SessionHandle` 提供 `submit`、`steer`、`abort`、`compact`、`setModel`、`setThinkingLevel`、`subscribe` 和 `dispose`。`submit` 在会话忙碌时直接拒绝，由网关决定排队还是插话；`setModel` 与 `setThinkingLevel` 只影响当前会话，不写入全局默认值。`subscribe` 把 SDK 事件转换为 `text_delta`、`tool_start`、`tool_end`、`settled` 和 `error` 五种事件，全部订阅取消后断开 SDK 事件订阅。
+`SessionHandle` 提供 `submit`、`steer`、`abort`、`compact`、`setModel`、`setThinkingLevel`、`subscribe` 和 `dispose`。`submit` 支持附带 `RuntimeImage` 图片输入，会话忙碌或已有提交在执行时直接拒绝，由网关决定排队还是插话。`setModel` 与 `setThinkingLevel` 只影响当前会话，不写入全局默认值。`dispose` 之后调用任何公开操作都会抛出 `RuntimeError`。`subscribe` 把 SDK 事件转换为 `text_delta`、`reasoning_delta`、`tool_start`、`tool_update`、`tool_end`、`settled` 和 `error` 七种事件，全部订阅取消后断开 SDK 事件订阅。
 
 运行时测试使用真实 Pi SDK、真实临时 agent directory 与真实扩展文件，不发起模型网络请求。
 

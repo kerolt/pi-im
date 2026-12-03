@@ -3,7 +3,14 @@ import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 /** 运行时向网关与投递层暴露的会话事件。 */
 export type RuntimeEvent =
   | { type: "text_delta"; delta: string }
+  | { type: "reasoning_delta"; delta: string }
   | { type: "tool_start"; toolCallId: string; toolName: string; args: unknown }
+  | {
+      type: "tool_update";
+      toolCallId: string;
+      toolName: string;
+      partialResult: unknown;
+    }
   | {
       type: "tool_end";
       toolCallId: string;
@@ -31,6 +38,10 @@ export function translateSessionEvent(event: AgentSessionEvent): RuntimeEvent | 
         return { type: "text_delta", delta: update.delta };
       }
 
+      if (update.type === "thinking_delta") {
+        return { type: "reasoning_delta", delta: update.delta };
+      }
+
       if (update.type === "error") {
         return { type: "error", message: update.error.errorMessage ?? DEFAULT_ERROR_MESSAGE };
       }
@@ -43,6 +54,13 @@ export function translateSessionEvent(event: AgentSessionEvent): RuntimeEvent | 
         toolCallId: event.toolCallId,
         toolName: event.toolName,
         args: event.args,
+      };
+    case "tool_execution_update":
+      return {
+        type: "tool_update",
+        toolCallId: event.toolCallId,
+        toolName: event.toolName,
+        partialResult: event.partialResult,
       };
     case "tool_execution_end":
       return {

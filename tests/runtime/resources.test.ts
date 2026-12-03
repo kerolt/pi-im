@@ -8,6 +8,7 @@ import {
   type RuntimeTestEnv,
   removeRuntimeEnv,
   writeExtension,
+  writeSkill,
 } from "./helpers.js";
 
 let env: RuntimeTestEnv;
@@ -83,5 +84,34 @@ describe("全球资源与系统提示", () => {
     expect(prompt).toContain(targetKey);
     expect(prompt).toContain("## PersonaPreset");
     expect(prompt).toContain(persona.systemPrompt);
+  });
+
+  it("按人格声明的技能过滤全局技能", async () => {
+    await writeSkill(env.agentDir, "alpha", "Alpha 技能用于测试。");
+    await writeSkill(env.agentDir, "beta", "Beta 技能用于测试。");
+
+    handle = await runtime.openSession({
+      bot: botFor(env.workspace),
+      targetKey,
+      persona: { ...persona, skills: ["alpha"] },
+    });
+
+    const skills = handle.session.resourceLoader.getSkills().skills.map((skill) => skill.name);
+
+    expect(skills).toEqual(["alpha"]);
+  });
+
+  it("把人格声明的工具映射到会话工具选择", async () => {
+    handle = await runtime.openSession({
+      bot: botFor(env.workspace),
+      targetKey,
+      persona: { ...persona, tools: ["read"] },
+    });
+
+    const tools = handle.session.getActiveToolNames();
+
+    expect(tools).toContain("read");
+    expect(tools).not.toContain("bash");
+    expect(tools).not.toContain("edit");
   });
 });

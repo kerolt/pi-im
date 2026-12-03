@@ -30,20 +30,34 @@ function assistantMessage(overrides: Partial<AssistantMessage> = {}): AssistantM
 }
 
 describe("translateSessionEvent", () => {
-  it("转换文本增量", () => {
+  it("转换文本增量与推理增量", () => {
     const message = assistantMessage();
-    const event: MessageUpdateEvent = {
-      type: "message_update",
-      message,
-      assistantMessageEvent: {
-        type: "text_delta",
-        contentIndex: 0,
-        delta: "你好",
-        partial: message,
-      },
-    };
 
-    expect(translateSessionEvent(event)).toEqual({ type: "text_delta", delta: "你好" });
+    expect(
+      translateSessionEvent({
+        type: "message_update",
+        message,
+        assistantMessageEvent: {
+          type: "text_delta",
+          contentIndex: 0,
+          delta: "你好",
+          partial: message,
+        },
+      } satisfies MessageUpdateEvent),
+    ).toEqual({ type: "text_delta", delta: "你好" });
+
+    expect(
+      translateSessionEvent({
+        type: "message_update",
+        message,
+        assistantMessageEvent: {
+          type: "thinking_delta",
+          contentIndex: 0,
+          delta: "先分析问题",
+          partial: message,
+        },
+      } satisfies MessageUpdateEvent),
+    ).toEqual({ type: "reasoning_delta", delta: "先分析问题" });
   });
 
   it("转换模型错误", () => {
@@ -68,7 +82,7 @@ describe("translateSessionEvent", () => {
     expect(translateSessionEvent(event)).toEqual({ type: "error", message: "模型请求失败" });
   });
 
-  it("转换工具开始与结束", () => {
+  it("转换工具开始、更新与结束", () => {
     expect(
       translateSessionEvent({
         type: "tool_execution_start",
@@ -81,6 +95,21 @@ describe("translateSessionEvent", () => {
       toolCallId: "call_1",
       toolName: "read",
       args: { path: "a.txt" },
+    });
+
+    expect(
+      translateSessionEvent({
+        type: "tool_execution_update",
+        toolCallId: "call_1",
+        toolName: "read",
+        args: { path: "a.txt" },
+        partialResult: { content: [] },
+      }),
+    ).toEqual({
+      type: "tool_update",
+      toolCallId: "call_1",
+      toolName: "read",
+      partialResult: { content: [] },
     });
 
     expect(

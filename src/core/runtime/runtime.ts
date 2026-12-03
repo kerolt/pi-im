@@ -7,8 +7,10 @@ import {
   createToolSearchExtension,
   DefaultResourceLoader,
   ModelRuntime,
+  type ResourceDiagnostic,
   SessionManager,
   SettingsManager,
+  type Skill,
 } from "@earendil-works/pi-coding-agent";
 import type { Bot, ModelRef } from "../domain/bot.js";
 import type { PersonaPreset } from "../domain/persona.js";
@@ -102,6 +104,7 @@ export class PiRuntime {
       sessionManager,
       ...(model === undefined ? {} : { model }),
       ...(options.thinkingLevel === undefined ? {} : { thinkingLevel: options.thinkingLevel }),
+      ...(persona.tools === undefined ? {} : { tools: persona.tools }),
     };
 
     const { session, modelFallbackMessage } = await createAgentSession(sessionOptions);
@@ -141,7 +144,7 @@ interface ResourceLoaderInput {
 /**
  * 加载全局扩展、技能、提示模板与 MCP 配置，并显式加入
  * codemode、tool_search 和 MCP 三个内置扩展。
- * 工作区项目信任保持关闭，项目本地可执行资源不会加载。
+ * 人格声明的技能会过滤全局技能列表，工作区项目信任保持关闭。
  */
 async function createResourceLoader(input: ResourceLoaderInput): Promise<DefaultResourceLoader> {
   const loader = new DefaultResourceLoader({
@@ -153,6 +156,7 @@ async function createResourceLoader(input: ResourceLoaderInput): Promise<Default
       { name: "tool_search", factory: createToolSearchExtension(), replaceable: true },
       { name: "mcp", factory: createMcpExtension(), replaceable: true },
     ],
+    skillsOverride: (base) => filterPersonaSkills(input.persona.skills, base),
     appendSystemPromptOverride: (base) => [
       ...base,
       buildImContext(input.bot, input.targetKey, input.workspace),
@@ -163,6 +167,28 @@ async function createResourceLoader(input: ResourceLoaderInput): Promise<Default
   await loader.reload({ resolveProjectTrust: async () => false });
 
   return loader;
+}
+
+interface SkillsResult {
+  skills: Skill[];
+  diagnostics: ResourceDiagnostic[];
+}
+
+/** 人格未声明技能时保留全部技能，声明后按名称过滤。 */
+function filterPersonaSkills(
+  skills: readonly string[] | undefined,
+  base: SkillsResult,
+): SkillsResult {
+  if (skills === undefined) {
+    return base;
+  }
+
+  const allowed = new Set(skills);
+
+  return {
+    skills: base.skills.filter((skill) => allowed.has(skill.name)),
+    diagnostics: base.diagnostics,
+  };
 }
 
 function buildImContext(bot: Bot, targetKey: string, workspace: string): string {

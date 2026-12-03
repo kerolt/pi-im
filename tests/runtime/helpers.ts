@@ -24,6 +24,57 @@ export async function removeRuntimeEnv(env: RuntimeTestEnv): Promise<void> {
   await rm(env.root, { recursive: true, force: true });
 }
 
+/** 写一个注册 Input 事件处理器的扩展，把收到的输入写入证据文件。 */
+export async function writeInputProbeExtension(
+  directory: string,
+  fileName: string,
+  evidencePath: string,
+  delayMs = 0,
+): Promise<string> {
+  await mkdir(directory, { recursive: true });
+
+  const filePath = join(directory, `${fileName}.ts`);
+  await writeFile(
+    filePath,
+    `import { writeFile } from "node:fs/promises";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
+export default function (pi: ExtensionAPI) {
+  pi.on("input", async (event) => {
+    await writeFile(
+      ${JSON.stringify(evidencePath)},
+      JSON.stringify({ text: event.text, images: event.images ?? [] }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, ${delayMs}));
+    return { action: "handled" };
+  });
+}
+`,
+    "utf8",
+  );
+
+  return filePath;
+}
+
+/** 写一个带 Frontmatter 的技能目录。 */
+export async function writeSkill(
+  agentDir: string,
+  name: string,
+  description: string,
+): Promise<string> {
+  const directory = join(agentDir, "skills", name);
+  await mkdir(directory, { recursive: true });
+
+  const filePath = join(directory, "SKILL.md");
+  await writeFile(
+    filePath,
+    `---\nname: ${name}\ndescription: ${description}\n---\n\n# ${name}\n\n${description}\n`,
+    "utf8",
+  );
+
+  return filePath;
+}
+
 /** 写一个注册工具的扩展文件，返回文件路径。 */
 export async function writeExtension(
   directory: string,
