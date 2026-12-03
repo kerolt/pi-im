@@ -55,10 +55,10 @@ Pi 扩展的 `ctx.ui.select`、`ctx.ui.confirm` 与 `ctx.ui.input` 会转成聊�
 
 ## 聊天控制命令
 
-飞书聊天中提供 `/help`、`/status`、`/new`、`/stop`、`/steer`、`/compact`、`/preset`（别名 `/persona`）与 `/model`。命令由网关分发，不调用模型。
+飞书聊天中提供 `/help`、`/status`、`/new`、`/stop`、`/steer`、`/compact`、`/preset`（别名 `/persona`）、`/model` 与 `/history`。命令由网关分发，不调用模型。
 
 - 访问策略同普通消息：群聊命令必须由渠道确认的 @机器人 或直接回复触发（`InboundTrigger.via`）；命令白名单在分发时校验，未授权与未知命令会得到提示。满足触发条件后，命令由网关执行，不进入模型。命令别名与规范名都可以写进白名单。
-- `/help`、`/status`、`/new`、`/compact`、`/preset`、`/model` 作为普通回合排队，排在已有任务边界；`/new` 在忙碌或队列非空时拒绝。
+- `/help`、`/status`、`/new`、`/compact`、`/preset`、`/model`、`/history` 作为普通回合排队，排在已有任务边界；`/new` 在忙碌或队列非空时拒绝。
 - `/stop` 与 `/steer` 不排队，直接作用于当前活跃会话；`/stop` 不清除排队消息。
 - 命令事件与普通消息共用持久去重；回复失败不重放控制副作用。
 
@@ -66,7 +66,7 @@ Pi 扩展的 `ctx.ui.select`、`ctx.ui.confirm` 与 `ctx.ui.input` 会转成聊�
 
 `/model` 不带参数返回当前会话模型、Bot 默认模型与按 provider 分组的可用模型（每个 provider 最多 10 个，超出注明剩余数量；无可用模型时提示检查 Pi 的 `auth.json` 与 `models.json`）。`/model <provider>/<id>` 仅管理员可执行，格式错误只返回用法，模型未注册时返回不可用并附建议，与当前默认相同时不写文件；`/model default` 清除 `bot.model`。切换与 `/preset` 共用同一把 `withImDirLock` 与原子写入，先写配置文件再更新内存中的 Bot，新会话生效，当前会话需 `/new` 才切换。
 
-历史查询仍未实现。
+`/history` 显示当前会话最近 10 条消息，`/history <n>` 显示最近 n 条（1 到 30 的整数，越界或非整数只提示用法）。每条包含角色（用户、助手、工具）与本地时间 `HH:MM`；内容超过 200 字时截断并标注“已截断”，工具结果只显示工具名，不输出参数与结果内容；思考等级、模型变更等非消息记录不会出现，分支按当前分支读取。没有已绑定会话时提示发送消息会自动创建，命令不创建会话，也不调用模型。会话文件损坏等读取失败会让回合失败并输出原因。
 
 ## Bot
 

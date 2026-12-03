@@ -18,6 +18,7 @@ export const COMMAND_NAMES = [
   "/compact",
   "/preset",
   "/model",
+  "/history",
 ] as const;
 
 export type CommandName = (typeof COMMAND_NAMES)[number];
@@ -137,6 +138,8 @@ export async function executeCommand(
       return presetText(services, bot, message);
     case "/model":
       return modelText(services, bot, message, targetKey);
+    case "/history":
+      return historyText(services, bot, message, targetKey);
     default:
       throw new GatewayError(`未知命令：${rawName}`);
   }
@@ -153,6 +156,7 @@ function helpText(): string {
     "/compact — 压缩当前会话上下文",
     "/preset [id] — 查看默认人格；带 id 时切换（别名 /persona，仅管理员）",
     "/model [provider/id|default] — 查看当前与默认模型；切换默认模型（仅管理员）",
+    "/history [1-30] — 查看当前会话最近消息，默认 10 条",
   ];
 
   return lines.join("\n");
@@ -516,4 +520,80 @@ function parseModelRef(argument: string): ModelRef | undefined {
 
 function formatModel(model: ModelRef): string {
   return `${model.provider}/${model.id}`;
+}
+
+/** 历史消息内容的最大展示长度。 */
+const HISTORY_CONTENT_LIMIT = 200;
+const HISTORY_DEFAULT_LIMIT = 10;
+const HISTORY_MAX_LIMIT = 30;
+const HISTORY_USAGE = `用法：/history [1-${HISTORY_MAX_LIMIT}]，默认 ${HISTORY_DEFAULT_LIMIT} 条`;
+
+/** 查看当前会话最近的消息，不调用模型。 */
+async function historyText(
+  services: CommandServices,
+  bot: Bot,
+  message: InboundMessage,
+  targetKey: string,
+): Promise<string> {
+  const argument = commandArgs(message)
+    .split(/\s+/)
+    .filter((part) => part !== "")[0];
+  let limit = HISTORY_DEFAULT_LIMIT;
+
+  if (argument !== undefined) {
+    const parsed = Number(argument);
+
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > HISTORY_MAX_LIMIT) {
+      return HISTORY_USAGE;
+    }
+
+    limit = parsed;
+  }
+
+  if (services.state.bindings.findByTargetKey(targetKey) === undefined) {
+    return "当前没有已建立的会话，发送消息后会自动创建。";
+  }
+
+  const handle = await services.router.resolve(bot, message);
+  const entries = handle.history(limit);
+
+  if (entries.length === 0) {
+    return "当前会话还没有消息。";
+  }
+
+  const lines = [`最近 ${entries.length} 条消息：`];
+
+  for (const entry of entries) {
+    lines.push(
+      `${formatHistoryTime(entry.timestamp)} ${roleLabel(entry.role)}：${truncate(entry.content)}`,
+    );
+  }
+
+  return lines.join("\n");
+}
+
+function roleLabel(role: "user" | "assistant" | "tool"): string {
+  switch (role) {
+    case "user":
+      return "用户";
+    case "assistant":
+      return "助手";
+    case "tool":
+      return "工具";
+  }
+}
+
+/** 本地时间 HH:MM。 */
+function formatHistoryTime(timestamp: number): string {
+  const date = new Date(timestamp);
+  const hours = String(date.getHours()).padStart(2, "0");
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+
+  return `${hours}:${minutes}`;
+}
+
+function truncate(content: string): string {
+  return content.length > HISTORY_CONTENT_LIMIT
+    ? `${content.slice(0, HISTORY_CONTENT_LIMIT)}…（已截断）`
+    : content;
 }

@@ -13,6 +13,7 @@ import {
   type RuntimeEventListener,
   translateSessionEvent,
 } from "./events.js";
+import { type HistoryEntry, readSessionHistory } from "./history.js";
 import { createImUiContext } from "./ui-context.js";
 
 /** 交互请求的默认有效期：十分钟。 */
@@ -111,6 +112,18 @@ export class SessionHandle {
 
   get systemPrompt(): string {
     return this.session.systemPrompt;
+  }
+
+  /**
+   * 当前会话最近若干条消息的摘要。按当前分支与压缩后的上下文读取，
+   * 不读取其他分支，也不触发模型调用。
+   */
+  history(limit: number): HistoryEntry[] {
+    this.#assertActive();
+
+    const context = this.session.sessionManager.buildSessionContext();
+
+    return readSessionHistory(context.messages, limit);
   }
 
   get subscriberCount(): number {
