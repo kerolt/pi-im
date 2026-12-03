@@ -1,0 +1,162 @@
+import { type Static, Type } from 'typebox'
+import type { Bot } from '../domain/bot.js'
+import type { DeliveryReceipt, DeliveryUpdate } from './delivery.js'
+import type { InteractionAnswer, InteractionKind } from './interaction.js'
+import type { InboundMessage, OutboundMessage } from './message.js'
+import { ChannelIdSchema, IsoTimestampSchema } from './primitives.js'
+import { ContractError, createParser } from './validation.js'
+
+/**
+ * 渠道能力声明。网关在投递前据此拦截不支持的内容，
+ * 缺少对应能力时适配器不会收到该类型的内容块。
+ */
+export const ChannelCapabilitiesSchema = Type.Object(
+  {
+    channel: ChannelIdSchema,
+    threads: Type.Boolean(),
+    streaming: Type.Boolean(),
+    markdown: Type.Boolean(),
+    cards: Type.Boolean(),
+    media: Type.Object(
+      {
+        image: Type.Boolean(),
+        file: Type.Boolean(),
+      },
+      { additionalProperties: false },
+    ),
+    interactions: Type.Array(
+      Type.Union([Type.Literal('confirm'), Type.Literal('select'), Type.Literal('text')]),
+      { maxItems: 3 },
+    ),
+    maxTextLength: Type.Optional(Type.Integer({ minimum: 1 })),
+  },
+  { additionalProperties: false },
+)
+
+export type ChannelCapabilities = Static<typeof ChannelCapabilitiesSchema>
+
+/** 渠道连接状态。供 `status` 和 `doctor` 判断服务能否收发消息。 */
+export const ChannelConnectionStateSchema = Type.Union([
+  Type.Literal('disconnected'),
+  Type.Literal('connecting'),
+  Type.Literal('connected'),
+  Type.Literal('failed'),
+])
+
+export type ChannelConnectionState = Static<typeof ChannelConnectionStateSchema>
+
+/** 渠道连接状态快照，`detail` 用于放置失败原因等简短说明。 */
+export const ChannelStatusSchema = Type.Object(
+  {
+    state: ChannelConnectionStateSchema,
+    detail: Type.Optional(Type.String({ minLength: 1, maxLength: 1024 })),
+    updatedAt: IsoTimestampSchema,
+  },
+  { additionalProperties: false },
+)
+
+export type ChannelStatus = Static<typeof ChannelStatusSchema>
+
+/** 凭据键值。由凭据文件解析得到，不写入状态库，也不进入日志。 */
+export type ChannelCredentials = Readonly<Record<string, string>>
+
+/**
+ * 适配器启动上下文。适配器只向网关上报归一化后的事件，
+ * 鉴权、去重和队列都由网关负责。
+ */
+export interface ChannelAdapterContext {
+  readonly bot: Bot
+  readonly credentials: ChannelCredentials
+  readonly onInboundMessage: (message: InboundMessage) => Promise<void>
+  readonly onInteractionAnswer: (answer: InteractionAnswer) => Promise<void>
+}
+
+/**
+ * 消息渠道适配器。每个适配器对应一个 Bot 连接，
+ * 负责平台协议与统一消息模型之间的双向转换。
+ */
+export interface ChannelAdapter {
+  readonly capabilities: ChannelCapabilities
+  start(context: ChannelAdapterContext): Promise<void>
+  stop(): Promise<void>
+  /** 返回当前连接状态，不触发网络请求。 */
+  status(): ChannelStatus
+  send(message: OutboundMessage): Promise<DeliveryReceipt>
+  /** 流式更新已经发出的消息；渠道不支持流式时可以不实现。 */
+  update?(update: DeliveryUpdate): Promise<DeliveryReceipt>
+}
+
+/** 静态渠道注册表中的工厂。 */
+export interface ChannelAdapterFactory {
+  readonly channel: string
+  create(bot: Bot, credentials: ChannelCredentials): ChannelAdapter
+}
+
+export const parseChannelCapabilities = createParser(
+  ChannelCapabilitiesSchema,
+  'ChannelCapabilities',
+)
+
+export const parseChannelStatus = createParser(ChannelStatusSchema, 'ChannelStatus')
+
+/**
+ * 校验一条出站消息是否落在渠道能力范围内。
+ * 投递层在调用适配器之前执行，避免适配器各自重复判断。
+ */
+export function assertOutboundSupported(
+  message: OutboundMessage,
+  capabilities: ChannelCapabilities,
+): void {
+  const problems: string[] = []
+
+  if (message.target.channel !== capabilities.channel) {
+    problems.push(`消息渠道 ${message.target.channel} 与适配器渠道 ${capabilities.channel} 不一致`)
+  }
+
+  if (message.target.threadId !== undefined && !capabilities.threads) {
+    problems.push('渠道不支持话题线程')
+  }
+
+  for (const block of message.blocks) {
+    switch (block.kind) {
+      case 'text':
+        if (block.format === 'markdown' && !capabilities.markdown) {
+          problems.push('渠道不支持 markdown')
+        }
+        if (
+          capabilities.maxTextLength !== undefined &&
+          block.text.length > capabilities.maxTextLength
+        ) {
+          problems.push(`文本长度 ${block.text.length} 超过渠道上限 ${capabilities.maxTextLength}`)
+        }
+        break
+      case 'image':
+        if (!capabilities.media.image) {
+          problems.push('渠道不支持图片')
+        }
+        break
+      case 'file':
+        if (!capabilities.media.file) {
+          problems.push('渠道不支持文件')
+        }
+        break
+      case 'interaction':
+        assertInteractionSupported(block.input.kind, capabilities, problems)
+        break
+    }
+  }
+
+  if (problems.length > 0) {
+    throw new ContractError('出站消息超出渠道能力', problems)
+  }
+}
+
+function assertInteractionSupported(
+  kind: InteractionKind,
+  capabilities: ChannelCapabilities,
+  problems: string[],
+): void {
+  if (!capabilities.interactions.includes(kind)) {
+    problems.push(`渠道不支持 ${kind} 交互`)
+  }
+}

@@ -1,0 +1,83 @@
+import { type Static, Type } from 'typebox'
+import { type ContentBlock, ContentBlockSchema, OutboundBlockSchema } from './blocks.js'
+import { IdentifierSchema, IsoTimestampSchema, MessageActorSchema } from './primitives.js'
+import { DeliveryTargetSchema } from './target.js'
+import { createParser } from './validation.js'
+
+/** 会话类型。私聊、群聊和话题分别对应独立的 Pi Session。 */
+export const ChatTypeSchema = Type.Union([
+  Type.Literal('direct'),
+  Type.Literal('group'),
+  Type.Literal('topic'),
+])
+
+export type ChatType = Static<typeof ChatTypeSchema>
+
+export const ConversationInfoSchema = Type.Object(
+  {
+    type: ChatTypeSchema,
+    title: Type.Optional(Type.String({ minLength: 1, maxLength: 256 })),
+  },
+  { additionalProperties: false },
+)
+
+export type ConversationInfo = Static<typeof ConversationInfoSchema>
+
+/**
+ * 消息触发通道的原因，网关据此执行访问策略。
+ * `command` 必须携带命令名，`direct` 与 `mention` 不得携带。
+ */
+export const InboundTriggerSchema = Type.Union([
+  Type.Object({ kind: Type.Literal('direct') }, { additionalProperties: false }),
+  Type.Object({ kind: Type.Literal('mention') }, { additionalProperties: false }),
+  Type.Object(
+    {
+      kind: Type.Literal('command'),
+      command: Type.String({ minLength: 2, maxLength: 64, pattern: '^/[A-Za-z0-9_-]+$' }),
+    },
+    { additionalProperties: false },
+  ),
+])
+
+export type InboundTrigger = Static<typeof InboundTriggerSchema>
+
+/**
+ * 入站消息。适配器完成平台无关转换后交给网关，
+ * 网关按 `eventId` 持久去重，按 `target` 定位会话。
+ */
+export const InboundMessageSchema = Type.Object(
+  {
+    eventId: IdentifierSchema,
+    target: DeliveryTargetSchema,
+    conversation: ConversationInfoSchema,
+    sender: MessageActorSchema,
+    blocks: Type.Array(ContentBlockSchema, { minItems: 1, maxItems: 64 }),
+    mentions: Type.Array(MessageActorSchema, { maxItems: 64 }),
+    trigger: InboundTriggerSchema,
+    receivedAt: IsoTimestampSchema,
+    replyToMessageId: Type.Optional(IdentifierSchema),
+    raw: Type.Optional(Type.Unknown()),
+  },
+  { additionalProperties: false },
+)
+
+export type InboundMessage = Static<typeof InboundMessageSchema>
+
+/**
+ * 出站消息。投递目标同时携带 Bot、渠道、租户、聊天和话题，
+ * 避免消息本体与目标出现不一致。
+ */
+export const OutboundMessageSchema = Type.Object(
+  {
+    target: DeliveryTargetSchema,
+    blocks: Type.Array(OutboundBlockSchema, { minItems: 1, maxItems: 64 }),
+    replyToMessageId: Type.Optional(IdentifierSchema),
+  },
+  { additionalProperties: false },
+)
+
+export type OutboundMessage = Static<typeof OutboundMessageSchema>
+
+export const parseInboundMessage = createParser(InboundMessageSchema, 'InboundMessage')
+export const parseOutboundMessage = createParser(OutboundMessageSchema, 'OutboundMessage')
+export type { ContentBlock }
