@@ -298,6 +298,7 @@ describe("启动校验", () => {
           runtime: testEnv.runtime,
           personas: testEnv.personas,
           credentials: {},
+          paths: testEnv.paths,
         }),
     ).toThrow("引用了不存在的凭据");
   });

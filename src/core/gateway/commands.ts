@@ -2,14 +2,29 @@ import type { PiImConfig } from "../config/schema.js";
 import type { InboundMessage } from "../contracts/message.js";
 import { deliveryTargetKey } from "../contracts/target.js";
 import type { Bot } from "../domain/bot.js";
+import type { PersonaPreset } from "../domain/persona.js";
 import type { StateStore } from "../state/store.js";
 import { TURN_STATES } from "../state/types.js";
+import { GatewayError } from "./errors.js";
 import type { SessionRouter } from "./router.js";
 
-/** 网关支持的控制命令。 */
-export const COMMAND_NAMES = ["/help", "/status", "/new", "/stop", "/steer", "/compact"] as const;
+/** 网关支持的控制命令（规范名）。 */
+export const COMMAND_NAMES = [
+  "/help",
+  "/status",
+  "/new",
+  "/stop",
+  "/steer",
+  "/compact",
+  "/preset",
+] as const;
 
 export type CommandName = (typeof COMMAND_NAMES)[number];
+
+/** 命令别名与规范名的对应关系。 */
+export const COMMAND_ALIASES = { "/persona": "/preset" } as const;
+
+export type CommandAlias = keyof typeof COMMAND_ALIASES;
 
 /** 必须立即执行、不能排在运行中回合之后的命令。 */
 const IMMEDIATE_COMMANDS: readonly CommandName[] = ["/stop", "/steer"];
@@ -21,25 +36,40 @@ export interface CommandServices {
   startedAt: string;
   beginAbortRequest: (turnId: string) => void;
   finishAbortRequest: (turnId: string) => void;
+  /** 当前可用人格，解析回调保证切人格后读到最新值。 */
+  personas: () => ReadonlyMap<string, PersonaPreset>;
+  /**
+   * 切换 Bot 的默认人格：先写配置文件，成功后更新内存中的 Bot。
+   * 返回更新后的 Bot。
+   */
+  switchPersona: (botId: string, personaId: string) => Promise<Bot>;
+}
+
+/** 把别名折算成规范名，未知命令原样返回。 */
+export function normalizeCommandName(name: string): string {
+  const aliases: Readonly<Record<string, string>> = COMMAND_ALIASES;
+
+  return aliases[name] ?? name;
 }
 
 export function isKnownCommand(name: string): name is CommandName {
-  return (COMMAND_NAMES as readonly string[]).includes(name);
+  return (COMMAND_NAMES as readonly string[]).includes(normalizeCommandName(name));
 }
 
 export function isImmediateCommand(name: string): boolean {
-  return (IMMEDIATE_COMMANDS as readonly string[]).includes(name);
+  return (IMMEDIATE_COMMANDS as readonly string[]).includes(normalizeCommandName(name));
 }
 
-/** 命令权限：管理员或命令白名单（含通配符）。 */
+/** 命令权限：管理员或命令白名单（含通配符）。别名与规范名均可写入白名单。 */
 export function commandAllowed(bot: Bot, senderId: string, name: string): boolean {
   if (bot.access.admins.includes(senderId)) {
     return true;
   }
 
   const allow = bot.access.commands.allow;
+  const canonical = normalizeCommandName(name);
 
-  return allow.includes("*") || allow.includes(name);
+  return allow.includes("*") || allow.includes(name) || allow.includes(canonical);
 }
 
 /** 取命令名之后的文本参数。 */
@@ -65,9 +95,10 @@ export async function executeCommand(
   services: CommandServices,
   bot: Bot,
   message: InboundMessage,
-  name: CommandName,
+  rawName: string,
 ): Promise<string> {
   const targetKey = deliveryTargetKey(message.target);
+  const name = normalizeCommandName(rawName);
 
   switch (name) {
     case "/help":
@@ -82,6 +113,10 @@ export async function executeCommand(
       return steerText(services, targetKey, commandArgs(message));
     case "/compact":
       return compactText(services, bot, message, targetKey);
+    case "/preset":
+      return presetText(services, bot, message);
+    default:
+      throw new GatewayError(`未知命令：${rawName}`);
   }
 }
 
@@ -94,6 +129,7 @@ function helpText(): string {
     "/stop — 停止当前正在执行的回答",
     "/steer <文字> — 向正在执行的回答补充说明",
     "/compact — 压缩当前会话上下文",
+    "/preset [id] — 查看默认人格；带 id 时切换（别名 /persona，仅管理员）",
   ];
 
   return lines.join("\n");
@@ -241,4 +277,59 @@ async function compactText(
   await handle.compact();
 
   return "已压缩当前会话上下文。";
+}
+
+/** 查看或切换 Bot 的默认人格。 */
+async function presetText(
+  services: CommandServices,
+  bot: Bot,
+  message: InboundMessage,
+): Promise<string> {
+  const personas = services.personas();
+  const requested = commandArgs(message)
+    .split(/\s+/)
+    .filter((part) => part !== "")[0];
+
+  if (requested === undefined) {
+    return presetListText(bot, personas);
+  }
+
+  if (!bot.access.admins.includes(message.sender.id)) {
+    return "只有管理员可以切换人格。";
+  }
+
+  const target = personas.get(requested);
+
+  if (target === undefined) {
+    return `人格不存在：${requested}。\n可用 ID：${[...personas.keys()].join("，")}`;
+  }
+
+  if (requested === bot.personaId) {
+    return `当前默认人格已经是 ${requested}，无需切换。`;
+  }
+
+  const updated = await services.switchPersona(bot.id, requested);
+
+  return [
+    `已把默认人格切换为 ${updated.personaId}（${target.name}）。`,
+    "新会话将使用该人格；当前会话沿用原有快照，发送 /new 后可立即切换。",
+  ].join("\n");
+}
+
+function presetListText(bot: Bot, personas: ReadonlyMap<string, PersonaPreset>): string {
+  const current = personas.get(bot.personaId);
+  const lines = [
+    `当前默认人格：${bot.personaId}${current === undefined ? "（人格文件缺失）" : `（${current.name}）`}`,
+    "可用人格：",
+  ];
+
+  for (const persona of personas.values()) {
+    const description = persona.description === undefined ? "" : ` — ${persona.description}`;
+    const marker = persona.id === bot.personaId ? "（当前）" : "";
+    lines.push(`- ${persona.id}（${persona.name}）${description}${marker}`);
+  }
+
+  lines.push("用法：/preset <id> 切换默认人格（仅管理员）");
+
+  return lines.join("\n");
 }

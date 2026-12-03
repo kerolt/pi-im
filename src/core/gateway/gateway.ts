@@ -1,4 +1,5 @@
 import type { ResolvedCredentials } from "../config/credentials.js";
+import type { PiImPaths } from "../config/paths.js";
 import type { PiImConfig } from "../config/schema.js";
 import { type InboundMessage, parseInboundMessage } from "../contracts/message.js";
 import { deliveryTargetKey } from "../contracts/target.js";
@@ -19,6 +20,7 @@ import { GatewayError } from "./errors.js";
 import type { GatewayEvent, GatewayEventListener, TurnTerminalState } from "./events.js";
 import { type InboundAcceptance, InboundService } from "./inbound.js";
 import { buildPromptInput } from "./input.js";
+import { persistBotPersona } from "./persona-switch.js";
 import { SessionRouter } from "./router.js";
 import { TurnScheduler } from "./scheduler.js";
 
@@ -28,6 +30,8 @@ export interface GatewayOptions {
   runtime: PiRuntime;
   personas: ReadonlyMap<string, PersonaPreset>;
   credentials: ResolvedCredentials;
+  /** 配置文件与数据目录路径，供聊天内切换人格时写回配置。 */
+  paths: PiImPaths;
   startedAt?: string;
 }
 
@@ -45,7 +49,9 @@ export class Gateway {
   readonly router: SessionRouter;
   readonly scheduler: TurnScheduler;
   readonly inbound: InboundService;
-  readonly #bots: ReadonlyMap<string, Bot>;
+  readonly paths: PiImPaths;
+  readonly #bots: Map<string, Bot>;
+  readonly #personas: Map<string, PersonaPreset>;
   readonly #listeners = new Set<GatewayEventListener>();
   readonly #commands: CommandServices;
   readonly #immediate = new Set<Promise<void>>();
@@ -56,13 +62,15 @@ export class Gateway {
 
   constructor(options: GatewayOptions) {
     this.#bots = new Map(options.config.bots.map((bot) => [bot.id, bot]));
+    this.#personas = new Map(options.personas);
     validateBots(options.config.bots, options.personas, options.credentials);
 
+    this.paths = options.paths;
     this.state = options.state;
     this.router = new SessionRouter({
       runtime: options.runtime,
       state: options.state,
-      personas: options.personas,
+      personas: () => this.#personas,
     });
     this.scheduler = new TurnScheduler({
       state: options.state,
@@ -83,6 +91,19 @@ export class Gateway {
         if (this.state.turns.find(turnId)?.state !== "running") {
           this.#abortRequests.delete(turnId);
         }
+      },
+      personas: () => this.#personas,
+      switchPersona: async (botId, personaId) => {
+        const updated = await persistBotPersona({
+          paths: this.paths,
+          botId,
+          personaId,
+        });
+
+        // 写盘成功后才更新内存，保证失败时仍沿用旧人格。
+        this.#bots.set(updated.id, updated);
+
+        return updated;
       },
     };
     this.inbound = new InboundService({

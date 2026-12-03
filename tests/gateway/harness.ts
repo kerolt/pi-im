@@ -2,12 +2,16 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ResolvedCredentials } from "../../src/core/config/credentials.js";
+import { type PiImPaths, resolvePiImPaths } from "../../src/core/config/paths.js";
 import type { PiImConfig } from "../../src/core/config/schema.js";
+import { writePiImConfigAtomic } from "../../src/core/config/store.js";
 import type { InboundMessage } from "../../src/core/contracts/message.js";
 import { deliveryTargetKey } from "../../src/core/contracts/target.js";
 import type { Bot } from "../../src/core/domain/bot.js";
 import type { PersonaPreset } from "../../src/core/domain/persona.js";
 import { Gateway } from "../../src/core/gateway/gateway.js";
+import { loadPersonas } from "../../src/core/persona/loader.js";
+import { writePersonaFile } from "../../src/core/persona/store.js";
 import { PiRuntime } from "../../src/core/runtime/runtime.js";
 import { StateStore } from "../../src/core/state/store.js";
 
@@ -29,6 +33,7 @@ export interface GatewayTestEnv {
   workspace: string;
   statePath: string;
   evidencePath: string;
+  paths: PiImPaths;
   runtime: PiRuntime;
   state: StateStore;
   personas: ReadonlyMap<string, PersonaPreset>;
@@ -42,6 +47,10 @@ export interface GatewayTestEnvOptions {
   delayMs?: number;
   personas?: PersonaPreset[];
   bots?: Bot[];
+  /** 写入 config.json 的内容，默认与网关使用的配置一致。 */
+  configFile?: PiImConfig;
+  /** 不写 config.json，用于测试配置缺失时的行为。 */
+  skipConfigFile?: boolean;
 }
 
 export const defaultPersona: PersonaPreset = {
@@ -80,6 +89,7 @@ export function createGateway(
     runtime: env.runtime,
     personas,
     credentials: env.credentials,
+    paths: env.paths,
   });
 }
 
@@ -97,9 +107,15 @@ export async function createGatewayTestEnv(
 
   await writeInputExtension(join(agentDir, "extensions"), evidencePath, options.delayMs ?? 0);
 
-  const personas = new Map(
-    (options.personas ?? [defaultPersona]).map((persona) => [persona.id, persona]),
-  );
+  const paths = resolvePiImPaths({ PI_CODING_AGENT_DIR: agentDir });
+  const personaPresets = options.personas ?? [defaultPersona];
+
+  for (const preset of personaPresets) {
+    await writePersonaFile(paths.personasDir, preset);
+  }
+
+  // 人格从真实文件读回，与运行期加载路径一致。
+  const personas = await loadPersonas(paths.personasDir);
   const bots = options.bots ?? [
     botFor(workspace, SUPPORT_BOT_ID, "feishu-support"),
     botFor(workspace, REVIEW_BOT_ID, "feishu-review"),
@@ -109,6 +125,11 @@ export async function createGatewayTestEnv(
     runtime: { maxConcurrentTurns: options.maxConcurrentTurns ?? 4 },
     bots,
   };
+
+  if (options.skipConfigFile !== true) {
+    await writePiImConfigAtomic(paths.configPath, options.configFile ?? config);
+  }
+
   const credentials: ResolvedCredentials = Object.fromEntries(
     bots.map((bot) => [bot.credentialRef, { appId: "test-app", appSecret: "test-secret" }]),
   );
@@ -121,6 +142,7 @@ export async function createGatewayTestEnv(
     workspace,
     statePath,
     evidencePath,
+    paths,
     runtime,
     state,
     personas,

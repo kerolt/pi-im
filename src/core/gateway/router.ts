@@ -11,7 +11,8 @@ import { GatewayError } from "./errors.js";
 export interface SessionRouterOptions {
   runtime: PiRuntime;
   state: StateStore;
-  personas: ReadonlyMap<string, PersonaPreset>;
+  /** 解析回调：每次新建会话都读取最新的人格集合。 */
+  personas: () => ReadonlyMap<string, PersonaPreset>;
 }
 
 /**
@@ -21,7 +22,7 @@ export interface SessionRouterOptions {
 export class SessionRouter {
   readonly #runtime: PiRuntime;
   readonly #state: StateStore;
-  readonly #personas: ReadonlyMap<string, PersonaPreset>;
+  readonly #personas: () => ReadonlyMap<string, PersonaPreset>;
   readonly #pending = new Map<string, Promise<SessionHandle>>();
   readonly #handles = new Map<string, SessionHandle>();
 
@@ -136,7 +137,7 @@ export class SessionRouter {
   }
 
   #requirePersona(personaId: string): PersonaPreset {
-    const persona = this.#personas.get(personaId);
+    const persona = this.#personas().get(personaId);
 
     if (persona === undefined) {
       throw new GatewayError(`PersonaPreset 不存在：${personaId}`);

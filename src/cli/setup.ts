@@ -68,7 +68,7 @@ export async function startAgentRuntime(options: AgentRuntimeOptions = {}): Prom
     state = StateStore.open({ path: join(paths.imDir, "state.db") });
     const startedAt = new Date().toISOString();
 
-    gateway = new Gateway({ config, state, runtime, personas, credentials });
+    gateway = new Gateway({ config, state, runtime, personas, credentials, paths });
     // 先允许持久接收（恢复 running → unknown），暂不调度。
     gateway.start({ schedule: false });
 
