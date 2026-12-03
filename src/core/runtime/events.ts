@@ -1,4 +1,11 @@
 import type { AgentSessionEvent } from "@earendil-works/pi-coding-agent";
+import type { InteractionInput, InteractionResponse } from "../contracts/interaction.js";
+
+/** 交互请求被结算的原因。 */
+export type InteractionSettledReason = "answered" | "cancelled" | "expired";
+
+/** 运行时通知的严重程度，与 Pi 扩展的 notify 一致。 */
+export type NoticeLevel = "info" | "warning" | "error";
 
 /** 运行时向网关与投递层暴露的会话事件。 */
 export type RuntimeEvent =
@@ -19,6 +26,20 @@ export type RuntimeEvent =
       durationMs?: number;
     }
   | { type: "settled"; aborted: boolean }
+  | {
+      type: "interaction_request";
+      requestId: string;
+      prompt: string;
+      input: InteractionInput;
+      expiresAt: string;
+    }
+  | {
+      type: "interaction_settled";
+      requestId: string;
+      response: InteractionResponse;
+      reason: InteractionSettledReason;
+    }
+  | { type: "notice"; message: string; level: NoticeLevel }
   | { type: "error"; message: string };
 
 export type RuntimeEventListener = (event: RuntimeEvent) => void;

@@ -1,6 +1,25 @@
-import type { AgentSession } from "@earendil-works/pi-coding-agent";
+import { randomUUID } from "node:crypto";
+import type {
+  AgentSession,
+  ExtensionUIContext,
+  ExtensionUIDialogOptions,
+} from "@earendil-works/pi-coding-agent";
+import type { InteractionInput, InteractionResponse } from "../contracts/interaction.js";
 import { RuntimeError } from "./errors.js";
-import { type RuntimeEventListener, translateSessionEvent } from "./events.js";
+import {
+  type InteractionSettledReason,
+  type NoticeLevel,
+  type RuntimeEvent,
+  type RuntimeEventListener,
+  translateSessionEvent,
+} from "./events.js";
+import { createImUiContext } from "./ui-context.js";
+
+/** 交互请求的默认有效期：十分钟。 */
+export const DEFAULT_INTERACTION_TIMEOUT_MS = 10 * 60 * 1000;
+
+/** 文本交互的最大长度，与 `TextInteractionSchema` 的上限一致。 */
+export const TEXT_INPUT_MAX_LENGTH = 4096;
 
 /** 运行时接受的思考等级，与 Pi SDK 的 ThinkingLevel 一致。 */
 export type ThinkingLevel = "off" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
@@ -19,6 +38,18 @@ export interface SessionHandleOptions {
   targetKey: string;
   personaId: string;
   modelFallbackMessage?: string;
+  /** 交互请求的默认有效期，未提供时十分钟。 */
+  interactionTimeoutMs?: number;
+}
+
+/** 一个等待用户回答的交互请求。 */
+interface PendingInteraction {
+  readonly requestId: string;
+  readonly prompt: string;
+  readonly input: InteractionInput;
+  readonly expiresAt: string;
+  readonly respond: (response: InteractionResponse) => void;
+  timer: NodeJS.Timeout | undefined;
 }
 
 /**
@@ -31,8 +62,11 @@ export class SessionHandle {
   readonly targetKey: string;
   readonly personaId: string;
   readonly modelFallbackMessage: string | undefined;
+  readonly uiContext: ExtensionUIContext;
 
   readonly #listeners = new Set<RuntimeEventListener>();
+  readonly #pending = new Map<string, PendingInteraction>();
+  readonly #interactionTimeoutMs: number;
   #sessionSubscription: (() => void) | undefined;
   #submitInFlight = false;
   #disposed = false;
@@ -43,6 +77,14 @@ export class SessionHandle {
     this.targetKey = options.targetKey;
     this.personaId = options.personaId;
     this.modelFallbackMessage = options.modelFallbackMessage;
+    this.#interactionTimeoutMs = options.interactionTimeoutMs ?? DEFAULT_INTERACTION_TIMEOUT_MS;
+    this.uiContext = createImUiContext({
+      select: (title, choices, opts) => this.#select(title, choices, opts),
+      confirm: (title, message, opts) => this.#confirm(title, message, opts),
+      input: (title, placeholder, opts) => this.#input(title, placeholder, opts),
+      notify: (message, type) => this.#notify(message, type),
+      editor: (title, prefill) => this.#input(title, prefill, undefined),
+    });
   }
 
   get sessionId(): string {
@@ -178,11 +220,202 @@ export class SessionHandle {
     this.session.setThinkingLevel(level, { persist: false });
   }
 
+  /** 等待中的交互请求 ID，按创建顺序。 */
+  get pendingInteractions(): string[] {
+    return [...this.#pending.keys()];
+  }
+
+  /**
+   * 用聊天里的回答结算一个等待中的请求。
+   * 未知、已结算或回答类型不匹配时直接报错。
+   */
+  answerInteraction(requestId: string, response: InteractionResponse): void {
+    this.#assertActive();
+
+    const pending = this.#pending.get(requestId);
+
+    if (pending === undefined) {
+      throw new RuntimeError(`交互请求不存在或已结算：${requestId}`);
+    }
+
+    this.#assertResponseKind(pending, response);
+    this.#settle(requestId, response, "answered");
+  }
+
+  /** 到期或收尾时结算，请求已不在等待中时返回 false。 */
+  settleInteractionIfPending(
+    requestId: string,
+    response: InteractionResponse,
+    reason: InteractionSettledReason,
+  ): boolean {
+    const pending = this.#pending.get(requestId);
+
+    if (pending === undefined) {
+      return false;
+    }
+
+    if (response.kind !== "cancelled") {
+      this.#assertResponseKind(pending, response);
+    }
+
+    return this.#settle(requestId, response, reason);
+  }
+
+  /** 取消全部等待中的请求，返回取消数量。 */
+  cancelInteractions(reason: string): number {
+    const requestIds = [...this.#pending.keys()];
+
+    for (const requestId of requestIds) {
+      this.#settle(requestId, { kind: "cancelled", reason }, "cancelled");
+    }
+
+    return requestIds.length;
+  }
+
+  #select(
+    title: string,
+    choices: readonly string[],
+    opts: ExtensionUIDialogOptions | undefined,
+  ): Promise<string | undefined> {
+    if (choices.length === 0) {
+      throw new RuntimeError("select 至少需要一个选项");
+    }
+
+    const input: InteractionInput = {
+      kind: "select",
+      options: choices.map((label, index) => ({ id: `option-${index + 1}`, label })),
+    };
+    const labels = new Map(
+      input.kind === "select" ? input.options.map((option) => [option.id, option.label]) : [],
+    );
+
+    return this.#request(title, input, opts, (response) => {
+      if (response.kind !== "select") {
+        return undefined;
+      }
+
+      const [optionId] = response.optionIds;
+
+      return optionId === undefined ? undefined : labels.get(optionId);
+    });
+  }
+
+  #confirm(
+    title: string,
+    message: string,
+    opts: ExtensionUIDialogOptions | undefined,
+  ): Promise<boolean> {
+    const input: InteractionInput = { kind: "confirm" };
+
+    return this.#request(`${title}\n\n${message}`, input, opts, (response) =>
+      response.kind === "confirm" ? response.approved : false,
+    );
+  }
+
+  #input(
+    title: string,
+    placeholder: string | undefined,
+    opts: ExtensionUIDialogOptions | undefined,
+  ): Promise<string | undefined> {
+    const input: InteractionInput = {
+      kind: "text",
+      ...(placeholder === undefined ? {} : { placeholder }),
+      maxLength: TEXT_INPUT_MAX_LENGTH,
+    };
+
+    return this.#request(title, input, opts, (response) =>
+      response.kind === "text" ? response.text : undefined,
+    );
+  }
+
+  #request<T>(
+    prompt: string,
+    input: InteractionInput,
+    opts: ExtensionUIDialogOptions | undefined,
+    toValue: (response: InteractionResponse) => T,
+  ): Promise<T> {
+    this.#assertActive();
+
+    const requestId = randomUUID();
+    const timeoutMs = opts?.timeout ?? this.#interactionTimeoutMs;
+    const expiresAt = new Date(Date.now() + timeoutMs).toISOString();
+
+    return new Promise<T>((resolve) => {
+      const pending: PendingInteraction = {
+        requestId,
+        prompt,
+        input,
+        expiresAt,
+        respond: (response) => resolve(toValue(response)),
+        timer: undefined,
+      };
+
+      this.#pending.set(requestId, pending);
+      pending.timer = setTimeout(() => {
+        this.#settle(requestId, { kind: "cancelled", reason: "请求超时" }, "expired");
+      }, timeoutMs);
+      // 定时器不保持进程存活。
+      pending.timer.unref();
+      opts?.signal?.addEventListener(
+        "abort",
+        () => {
+          this.#settle(requestId, { kind: "cancelled", reason: "调用方取消" }, "cancelled");
+        },
+        { once: true },
+      );
+
+      this.#emit({ type: "interaction_request", requestId, prompt, input, expiresAt });
+    });
+  }
+
+  #settle(
+    requestId: string,
+    response: InteractionResponse,
+    reason: InteractionSettledReason,
+  ): boolean {
+    const pending = this.#pending.get(requestId);
+
+    if (pending === undefined) {
+      return false;
+    }
+
+    this.#pending.delete(requestId);
+
+    if (pending.timer !== undefined) {
+      clearTimeout(pending.timer);
+    }
+
+    pending.respond(response);
+    this.#emit({ type: "interaction_settled", requestId, response, reason });
+
+    return true;
+  }
+
+  #assertResponseKind(pending: PendingInteraction, response: InteractionResponse): void {
+    if (response.kind !== pending.input.kind) {
+      throw new RuntimeError(
+        `回答类型与请求不一致：请求 ${pending.input.kind}，回答 ${response.kind}`,
+      );
+    }
+  }
+
+  #notify(message: string, type: NoticeLevel | undefined): void {
+    this.#emit({ type: "notice", message, level: type ?? "info" });
+  }
+
+  #emit(event: RuntimeEvent): void {
+    for (const listener of this.#listeners) {
+      listener(event);
+    }
+  }
+
   dispose(): void {
     if (this.#disposed) {
       return;
     }
 
+    // 先把等待中的请求按取消结算，避免扩展侧悬挂。
+    this.cancelInteractions("会话已释放");
     this.#disposed = true;
     this.#sessionSubscription?.();
     this.#sessionSubscription = undefined;

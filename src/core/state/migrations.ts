@@ -124,6 +124,29 @@ export const MIGRATIONS: readonly Migration[] = [
       `,
     ],
   },
+  {
+    version: 5,
+    name: "interactions",
+    statements: [
+      `
+        CREATE TABLE interactions (
+          request_id TEXT PRIMARY KEY,
+          bot_id TEXT NOT NULL,
+          target_key TEXT NOT NULL,
+          turn_id TEXT,
+          request_json TEXT NOT NULL,
+          state TEXT NOT NULL CHECK (state IN ('pending', 'answered', 'cancelled', 'expired')),
+          created_at TEXT NOT NULL,
+          settled_at TEXT,
+          answer_json TEXT
+        ) STRICT
+      `,
+      `
+        CREATE INDEX interactions_target_state
+          ON interactions (target_key, state, created_at)
+      `,
+    ],
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS.reduce(

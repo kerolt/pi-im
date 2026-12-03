@@ -13,11 +13,20 @@ export type AccessDecision =
   | { allowed: true }
   | { allowed: false; reason: AccessRejectionReason; detail: string };
 
+export interface AccessOptions {
+  /** 交互回答针对已发出的提问，不要求 @机器人 或直接回复。 */
+  skipMentionCheck?: boolean;
+}
+
 /**
  * 按 Bot 的访问策略判断一条入站消息是否允许触发 Turn。
  * 管理员跳过白名单与命令权限检查，但仍需遵守机器人消息规则。
  */
-export function evaluateAccess(bot: Bot, message: InboundMessage): AccessDecision {
+export function evaluateAccess(
+  bot: Bot,
+  message: InboundMessage,
+  options: AccessOptions = {},
+): AccessDecision {
   const senderId = message.sender.id;
   const isAdmin = bot.access.admins.includes(senderId);
 
@@ -36,7 +45,7 @@ export function evaluateAccess(bot: Bot, message: InboundMessage): AccessDecisio
 
     // 群聊命令与普通消息一样：必须 @机器人 或直接回复，
     // 命令自身携带经渠道确认的 via 时才视为满足。
-    if (bot.access.groupTrigger.requireMention) {
+    if (bot.access.groupTrigger.requireMention && options.skipMentionCheck !== true) {
       const satisfied =
         message.trigger.kind === "mention" ||
         message.trigger.kind === "reply" ||

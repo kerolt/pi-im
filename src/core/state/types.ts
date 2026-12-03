@@ -128,10 +128,43 @@ export interface DeliveryReceiptInput {
   createdAt?: string;
 }
 
+/** 交互请求的生命周期状态。只有 `pending` 可以离开。 */
+export const INTERACTION_STATES = ["pending", "answered", "cancelled", "expired"] as const;
+
+export type InteractionState = (typeof INTERACTION_STATES)[number];
+
+/** 交互请求离开 `pending` 时允许写入的状态。 */
+export type InteractionFinalState = Exclude<InteractionState, "pending">;
+
+/** 状态库中的交互请求记录，请求本体保留完整 JSON。 */
+export interface InteractionRecord {
+  requestId: string;
+  botId: string;
+  targetKey: string;
+  /** 等待回答的回合，重启后可能已经结束。 */
+  turnId?: string;
+  requestJson: string;
+  state: InteractionState;
+  createdAt: string;
+  settledAt?: string;
+  answerJson?: string;
+}
+
+/** 创建交互请求时写入的字段。 */
+export interface InteractionCreateInput {
+  requestId: string;
+  botId: string;
+  targetKey: string;
+  turnId?: string;
+  requestJson: string;
+  createdAt?: string;
+}
+
 /** 启动恢复结果，用于状态输出与诊断。 */
 export interface RecoveryReport {
   queuedTurns: number;
   markedUnknown: number;
+  cancelledInteractions: number;
 }
 
 /** 每个目标键最早的排队任务，调度器据此遍历可领取会话。 */

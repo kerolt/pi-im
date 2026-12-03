@@ -14,14 +14,14 @@ export type GatewayEvent =
       state: TurnTerminalState;
       error?: string;
     }
-  /** 不属于任何会话回合的控制命令回复（如 /stop、/steer）。 */
+  /** 不属于任何会话回合的回复（控制命令、交互提问与提示）。 */
   | {
       type: "notice";
       botId: string;
       targetKey: string;
       target: DeliveryTarget;
       text: string;
-      turnId: string;
+      turnId?: string;
       replyToMessageId?: string;
     };
 

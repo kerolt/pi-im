@@ -36,6 +36,8 @@ export interface OpenSessionOptions {
   /** 工作区目录，默认使用 Bot 配置中的工作区。 */
   cwd?: string;
   thinkingLevel?: ThinkingLevel;
+  /** 交互请求的默认有效期，未提供时句柄使用十分钟。 */
+  interactionTimeoutMs?: number;
 }
 
 /**
@@ -114,16 +116,22 @@ export class PiRuntime {
 
     const { session, modelFallbackMessage } = await createAgentSession(sessionOptions);
 
-    // 触发 session_start，MCP 扩展在这一步连接服务。
-    await session.bindExtensions({});
-
-    return new SessionHandle({
+    const handle = new SessionHandle({
       session,
       botId: bot.id,
       targetKey,
       personaId: persona.id,
       ...(modelFallbackMessage === undefined ? {} : { modelFallbackMessage }),
+      ...(options.interactionTimeoutMs === undefined
+        ? {}
+        : { interactionTimeoutMs: options.interactionTimeoutMs }),
     });
+
+    // 扩展的交互请求通过句柄转成聊天里的提问；
+    // 同时触发 session_start，MCP 扩展在这一步连接服务。
+    await session.bindExtensions({ uiContext: handle.uiContext, mode: "rpc" });
+
+    return handle;
   }
 
   private requireModel(ref: ModelRef): ResolvedModel {

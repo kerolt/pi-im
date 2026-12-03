@@ -30,7 +30,7 @@ describe("启动恢复", () => {
 
     const report = store.recoverAfterRestart();
 
-    expect(report).toEqual({ markedUnknown: 1, queuedTurns: 1 });
+    expect(report).toEqual({ markedUnknown: 1, queuedTurns: 1, cancelledInteractions: 0 });
 
     const interrupted = store.turns.find("turn_running");
     expect(interrupted?.state).toBe("unknown");
@@ -45,8 +45,16 @@ describe("启动恢复", () => {
     store.turns.enqueue(turnInput());
     store.turns.claimNext(targetKey);
 
-    expect(store.recoverAfterRestart()).toEqual({ markedUnknown: 1, queuedTurns: 0 });
-    expect(store.recoverAfterRestart()).toEqual({ markedUnknown: 0, queuedTurns: 0 });
+    expect(store.recoverAfterRestart()).toEqual({
+      markedUnknown: 1,
+      queuedTurns: 0,
+      cancelledInteractions: 0,
+    });
+    expect(store.recoverAfterRestart()).toEqual({
+      markedUnknown: 0,
+      queuedTurns: 0,
+      cancelledInteractions: 0,
+    });
   });
 
   it("恢复不影响已结束的任务", () => {
@@ -55,7 +63,11 @@ describe("启动恢复", () => {
     store.turns.claimNext(targetKey);
     store.turns.updateState("turn_01", "succeeded");
 
-    expect(store.recoverAfterRestart()).toEqual({ markedUnknown: 0, queuedTurns: 0 });
+    expect(store.recoverAfterRestart()).toEqual({
+      markedUnknown: 0,
+      queuedTurns: 0,
+      cancelledInteractions: 0,
+    });
     expect(store.turns.find("turn_01")?.state).toBe("succeeded");
   });
 

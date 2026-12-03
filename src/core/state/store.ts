@@ -3,6 +3,7 @@ import { type OpenStateDatabaseOptions, openStateDatabase } from "./database.js"
 import { DeliveryReceiptRepository } from "./delivery-receipts.js";
 import { StateError } from "./errors.js";
 import { InboundEventRepository } from "./inbound-events.js";
+import { InteractionRepository } from "./interactions.js";
 import { currentSchemaVersion } from "./migrations.js";
 import { SessionBindingRepository } from "./session-bindings.js";
 import { TurnRepository } from "./turns.js";
@@ -23,6 +24,7 @@ export class StateStore {
   readonly inboundEvents: InboundEventRepository;
   readonly turns: TurnRepository;
   readonly deliveryReceipts: DeliveryReceiptRepository;
+  readonly interactions: InteractionRepository;
   readonly #db: DatabaseSync;
 
   private constructor(db: DatabaseSync) {
@@ -31,6 +33,7 @@ export class StateStore {
     this.inboundEvents = new InboundEventRepository(db);
     this.turns = new TurnRepository(db);
     this.deliveryReceipts = new DeliveryReceiptRepository(db);
+    this.interactions = new InteractionRepository(db);
   }
 
   /** 打开状态库并执行版本化迁移。 */
@@ -56,14 +59,16 @@ export class StateStore {
   }
 
   /**
-   * 启动恢复：排队任务保留，运行中的任务标记为 `unknown`。
+   * 启动恢复：排队任务保留，运行中的任务标记为 `unknown`，
+   * 遗留的等待中交互请求一律取消。
    * 返回排队数量与标记数量，供状态输出使用。
    */
   recoverAfterRestart(): RecoveryReport {
     const markedUnknown = this.turns.recoverInterruptedTurns();
     const queuedTurns = this.turns.countByState("queued");
+    const cancelledInteractions = this.interactions.recoverPending();
 
-    return { markedUnknown, queuedTurns };
+    return { markedUnknown, queuedTurns, cancelledInteractions };
   }
 
   info(): StateDatabaseInfo {

@@ -11,8 +11,27 @@ export type InboundRejectionReason =
   | "duplicate"
   | AccessRejectionReason;
 
+/** 被接受为一个待执行回合。 */
+export interface TurnAcceptance {
+  accepted: true;
+  kind: "turn";
+  turnId: string;
+  targetKey: string;
+  immediate?: boolean;
+}
+
 export type InboundAcceptance =
-  | { accepted: true; turnId: string; targetKey: string; immediate?: boolean }
+  | TurnAcceptance
+  | {
+      accepted: true;
+      kind: "interaction";
+      /** 等待回答的回合；请求不在回合内产生时为空字符串。 */
+      turnId: string;
+      targetKey: string;
+      requestId: string;
+      /** 解析成功则为 true；解析失败时只回提示，请求仍等待。 */
+      answered: boolean;
+    }
   | { accepted: false; reason: InboundRejectionReason; detail: string };
 
 export interface InboundServiceOptions {
@@ -26,6 +45,14 @@ export interface InboundServiceOptions {
    */
   isImmediate?: (message: InboundMessage) => boolean;
   onImmediate?: (message: InboundMessage, turnId: string) => void;
+  /** 等待中的交互请求，存在时非命令消息被视为回答。 */
+  findPendingInteraction: (targetKey: string) => { requestId: string } | undefined;
+  /** 把消息当作交互回答处理，返回是否已结算。 */
+  answerInteraction: (message: InboundMessage) => {
+    requestId: string;
+    turnId: string;
+    answered: boolean;
+  };
 }
 
 /**
@@ -38,6 +65,12 @@ export class InboundService {
   readonly #onAccepted: () => void;
   readonly #isImmediate: (message: InboundMessage) => boolean;
   readonly #onImmediate: (message: InboundMessage, turnId: string) => void;
+  readonly #findPendingInteraction: (targetKey: string) => { requestId: string } | undefined;
+  readonly #answerInteraction: (message: InboundMessage) => {
+    requestId: string;
+    turnId: string;
+    answered: boolean;
+  };
 
   constructor(options: InboundServiceOptions) {
     this.#bots = options.bots;
@@ -45,6 +78,8 @@ export class InboundService {
     this.#onAccepted = options.onAccepted;
     this.#isImmediate = options.isImmediate ?? (() => false);
     this.#onImmediate = options.onImmediate ?? (() => {});
+    this.#findPendingInteraction = options.findPendingInteraction;
+    this.#answerInteraction = options.answerInteraction;
   }
 
   accept(raw: unknown): InboundAcceptance {
@@ -59,14 +94,20 @@ export class InboundService {
       return reject("bot_disabled", `Bot 已停用：${bot.id}`);
     }
 
-    const decision = evaluateAccess(bot, message);
+    const targetKey = deliveryTargetKey(message.target);
+    // 命令不当作交互回答；其余消息在存在等待中请求时按回答处理。
+    const pending =
+      message.trigger.kind === "command" ? undefined : this.#findPendingInteraction(targetKey);
+    const decision = evaluateAccess(bot, message, {
+      skipMentionCheck: pending !== undefined,
+    });
+
     if (!decision.allowed) {
       return reject(decision.reason, decision.detail);
     }
 
-    const targetKey = deliveryTargetKey(message.target);
     const turnId = randomUUID();
-    const immediate = this.#isImmediate(message);
+    const immediate = pending === undefined && this.#isImmediate(message);
 
     const accepted = this.#state.transaction(() => {
       const inserted = this.#state.inboundEvents.insert({
@@ -80,18 +121,8 @@ export class InboundService {
         return false;
       }
 
-      if (immediate) {
-        // 立即命令直接记为已结束，重启后不会被恢复执行。
-        this.#state.turns.enqueue({
-          id: turnId,
-          botId: message.target.botId,
-          eventId: message.eventId,
-          targetKey,
-          createdAt: message.receivedAt,
-          payloadJson: JSON.stringify(message),
-          state: "cancelled",
-        });
-
+      // 交互回答不创建 Turn，只记录去重消息。
+      if (pending !== undefined) {
         return true;
       }
 
@@ -102,6 +133,7 @@ export class InboundService {
         targetKey,
         createdAt: message.receivedAt,
         payloadJson: JSON.stringify(message),
+        ...(immediate ? { state: "cancelled" as const } : {}),
       });
 
       return true;
@@ -111,15 +143,28 @@ export class InboundService {
       return reject("duplicate", `事件已接受：${message.eventId}`);
     }
 
+    if (pending !== undefined) {
+      const result = this.#answerInteraction(message);
+
+      return {
+        accepted: true,
+        kind: "interaction",
+        turnId: result.turnId,
+        targetKey,
+        requestId: result.requestId,
+        answered: result.answered,
+      };
+    }
+
     if (immediate) {
       this.#onImmediate(message, turnId);
 
-      return { accepted: true, turnId, targetKey, immediate: true };
+      return { accepted: true, kind: "turn", turnId, targetKey, immediate: true };
     }
 
     this.#onAccepted();
 
-    return { accepted: true, turnId, targetKey };
+    return { accepted: true, kind: "turn", turnId, targetKey };
   }
 }
 

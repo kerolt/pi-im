@@ -5,6 +5,7 @@ import { type InboundMessage, parseInboundMessage } from "../contracts/message.j
 import { deliveryTargetKey } from "../contracts/target.js";
 import type { Bot, ModelRef } from "../domain/bot.js";
 import type { PersonaPreset } from "../domain/persona.js";
+import type { RuntimeEvent } from "../runtime/events.js";
 import type { PiRuntime } from "../runtime/runtime.js";
 import type { SessionHandle } from "../runtime/session-handle.js";
 import type { StateStore } from "../state/store.js";
@@ -22,6 +23,7 @@ import { GatewayError } from "./errors.js";
 import type { GatewayEvent, GatewayEventListener, TurnTerminalState } from "./events.js";
 import { type InboundAcceptance, InboundService } from "./inbound.js";
 import { buildPromptInput } from "./input.js";
+import { InteractionCoordinator } from "./interactions.js";
 import { SessionRouter } from "./router.js";
 import { TurnScheduler } from "./scheduler.js";
 
@@ -56,6 +58,7 @@ export class Gateway {
   readonly #personas: Map<string, PersonaPreset>;
   readonly #listeners = new Set<GatewayEventListener>();
   readonly #commands: CommandServices;
+  readonly #interactions: InteractionCoordinator;
   readonly #immediate = new Set<Promise<void>>();
   readonly #abortRequests = new Set<string>();
   readonly #startedAt: string;
@@ -118,6 +121,11 @@ export class Gateway {
         return updated;
       },
     };
+    this.#interactions = new InteractionCoordinator({
+      state: options.state,
+      resolveHandle: (targetKey) => this.router.getHandle(targetKey),
+      emit: (event) => this.#emit(event),
+    });
     this.inbound = new InboundService({
       bots: this.#bots,
       state: options.state,
@@ -131,6 +139,8 @@ export class Gateway {
       onImmediate: (message, turnId) => {
         this.#trackImmediate(this.#runImmediate(message, turnId));
       },
+      findPendingInteraction: (targetKey) => this.state.interactions.findPending(targetKey),
+      answerInteraction: (message) => this.#interactions.answer(message),
     });
   }
 
@@ -168,6 +178,9 @@ export class Gateway {
   async pause(): Promise<void> {
     this.#started = false;
     this.#scheduling = false;
+    // 先取消等待中的交互，否则扩展侧会挂住正在执行的回合。
+    this.#interactions.cancelAll("网关停止");
+
     try {
       await this.scheduler.stop();
     } finally {
@@ -311,6 +324,8 @@ export class Gateway {
         event,
       });
 
+      this.#forwardInteractionEvent(turn, bot, message, handle, event);
+
       if (event.type === "error") {
         runtimeError = event.message;
       }
@@ -343,6 +358,49 @@ export class Gateway {
     }
 
     return { state: "succeeded" };
+  }
+
+  /** 把运行时交互事件转成聊天提问、提示与状态库写入。 */
+  #forwardInteractionEvent(
+    turn: Turn,
+    bot: Bot,
+    message: InboundMessage,
+    handle: SessionHandle,
+    event: RuntimeEvent,
+  ): void {
+    if (event.type === "interaction_request") {
+      this.#interactions.onRequest(
+        {
+          botId: bot.id,
+          targetKey: turn.targetKey,
+          turnId: turn.id,
+          ...(message.messageId === undefined ? {} : { replyToMessageId: message.messageId }),
+        },
+        handle,
+        event,
+      );
+      return;
+    }
+
+    if (event.type === "interaction_settled") {
+      this.#interactions.onSettled(
+        { botId: bot.id, targetKey: turn.targetKey, turnId: turn.id },
+        event,
+      );
+      return;
+    }
+
+    if (event.type === "notice") {
+      this.#emit({
+        type: "notice",
+        botId: bot.id,
+        targetKey: turn.targetKey,
+        target: message.target,
+        text: event.level === "info" ? event.message : `[${event.level}] ${event.message}`,
+        turnId: turn.id,
+        ...(message.messageId === undefined ? {} : { replyToMessageId: message.messageId }),
+      });
+    }
   }
 
   /** 在回合内直接返回文本，不创建会话也不调用模型。 */

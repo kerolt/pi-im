@@ -234,6 +234,14 @@ CLI 使用 Commander.js，包内提供 `pi-im` 命令：
 
 `/model` 不带参数返回当前会话模型（未建立会话时明确提示）、Bot 默认模型与按 provider 分组的可用模型，每个 provider 最多展示 10 个 ID，超出时注明剩余数量，没有任何可用模型时提示检查 Pi 的 `auth.json` 与 `models.json`。`/model <provider>/<id>` 仅管理员可执行，参数必须是单个 `provider/id`，格式不符只返回用法；模型未注册时返回不可用并附建议列表；与当前默认模型相同时提示无需切换且不写文件。`/model default` 清除 `bot.model`，回到 Pi 默认模型。切换与 `/preset` 共用同一把 `withImDirLock` 与原子写入：先写 `config.json`，成功后更新内存中的 Bot；只影响之后新建的会话，当前会话不发 `/new` 时继续使用原模型。
 
+### 交互请求
+
+Pi 扩展通过 `ctx.ui` 发起的 `select`、`confirm` 与 `input` 请求会变成聊天里的提问：网关把请求写入状态库的 `interactions` 表（状态 `pending`），再通过 `notice` 事件发到原聊天与话题，文本包含问题、带序号的选项与回答方式。默认有效期为十分钟，扩展传入 `timeout` 时以该值为准。
+
+用户下一条非命令消息会当作回答：私聊与群聊都仍需发送者与群白名单，但不再要求 @机器人；机器人消息仍然拒绝。`confirm` 接受“是/确认/yes/y”与“否/取消/no/n”；`select` 接受序号或选项 ID，多选时用逗号、顿号或空格分隔；`text` 直接取消息全文并按 `maxLength` 校验。解析成功先把状态库写为 `answered` 并记录回答者与回答内容，再结算扩展侧的等待，然后回一条简短确认；解析失败只回用法提示，请求继续等待，且该句文本不会交给模型。
+
+请求到期时网关把状态写为 `expired` 并按取消结算，扩展侧拿到 `undefined` 或 `false`，聊天里收到过期提示。会话释放或网关停止时，该会话等待中的请求全部标记为 `cancelled` 并同样按取消结算；重启时遗留的 `pending` 一律标记为 `cancelled`。同一目标键出现新的请求时，旧请求先被取消并结算。回答事件与普通消息共用持久去重，重复事件返回 `duplicate`，不会二次结算。
+
 ### systemd 用户服务
 
 `pi-im service install` 在 `<XDG_CONFIG_HOME>/systemd/user/pi-im.service`（默认 `~/.config/systemd/user/`）生成单元：`WorkingDirectory` 为当前用户主目录，`PI_CODING_AGENT_DIR` 指向实际选中的 agent directory，`ExecStart` 使用解析后的 Node.js 与 CLI 入口绝对路径，并带上 `Restart=on-failure`、`RestartSec=5`、`NoNewPrivileges=true` 与 `WantedBy=default.target`。写单元后依次执行 `systemctl --user daemon-reload`、`enable`、`start`。
