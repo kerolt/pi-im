@@ -181,7 +181,7 @@ botId + channel + tenantOrDomain + chatId + threadId
 | Pi 会话 | `~/.pi/agent/im/sessions/` |
 | 控制接口 | `~/.pi/agent/im/control.sock` |
 
-SQLite 保存 Bot 配置、人格索引、会话绑定、入站事件、任务队列、交互请求和投递回执。
+SQLite 保存会话绑定、入站事件、任务队列、交互请求、投递回执和人格快照。Bot 配置以 JSON 文件为权威来源，数据库通过 botId 引用。
 
 凭据不写入数据库、普通配置或日志。CLI 默认只显示凭据配置状态。
 

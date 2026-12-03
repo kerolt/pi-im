@@ -1,0 +1,101 @@
+import type { DatabaseSync, SQLOutputValue } from 'node:sqlite'
+import { type OpenStateDatabaseOptions, openStateDatabase } from './database.js'
+import { StateError } from './errors.js'
+import { InboundEventRepository } from './inbound-events.js'
+import { currentSchemaVersion } from './migrations.js'
+import { SessionBindingRepository } from './session-bindings.js'
+import { TurnRepository } from './turns.js'
+import type { RecoveryReport, StateDatabaseInfo } from './types.js'
+
+const PRAGMA_NAMES = ['journal_mode', 'foreign_keys', 'busy_timeout'] as const
+
+type PragmaName = (typeof PRAGMA_NAMES)[number]
+
+export type StateStoreOptions = OpenStateDatabaseOptions
+
+/**
+ * SQLite 状态库。保存运行状态与人格快照，
+ * 普通配置和人格文件仍然是权威来源。
+ */
+export class StateStore {
+  readonly bindings: SessionBindingRepository
+  readonly inboundEvents: InboundEventRepository
+  readonly turns: TurnRepository
+  readonly #db: DatabaseSync
+
+  private constructor(db: DatabaseSync) {
+    this.#db = db
+    this.bindings = new SessionBindingRepository(db)
+    this.inboundEvents = new InboundEventRepository(db)
+    this.turns = new TurnRepository(db)
+  }
+
+  /** 打开状态库并执行版本化迁移。 */
+  static open(options: StateStoreOptions): StateStore {
+    return new StateStore(openStateDatabase(options))
+  }
+
+  schemaVersion(): number {
+    return currentSchemaVersion(this.#db)
+  }
+
+  /**
+   * 启动恢复：排队任务保留，运行中的任务标记为 `unknown`。
+   * 返回排队数量与标记数量，供状态输出使用。
+   */
+  recoverAfterRestart(): RecoveryReport {
+    const markedUnknown = this.turns.recoverInterruptedTurns()
+    const queuedTurns = this.turns.countByState('queued')
+
+    return { markedUnknown, queuedTurns }
+  }
+
+  info(): StateDatabaseInfo {
+    return {
+      schemaVersion: this.schemaVersion(),
+      journalMode: readPragmaString(this.#db, 'journal_mode'),
+      foreignKeys: readPragmaBoolean(this.#db, 'foreign_keys'),
+      busyTimeoutMs: readPragmaNumber(this.#db, 'busy_timeout'),
+    }
+  }
+
+  close(): void {
+    this.#db.close()
+  }
+}
+
+function readPragma(db: DatabaseSync, name: PragmaName): SQLOutputValue | undefined {
+  if (!(PRAGMA_NAMES as readonly string[]).includes(name)) {
+    throw new StateError(`不支持的 PRAGMA：${name}`)
+  }
+
+  const row = db.prepare(`PRAGMA ${name}`).get()
+
+  return row === undefined ? undefined : Object.values(row)[0]
+}
+
+function readPragmaString(db: DatabaseSync, name: PragmaName): string {
+  const value = readPragma(db, name)
+
+  if (typeof value !== 'string') {
+    throw new StateError(`PRAGMA ${name} 不是文本`)
+  }
+
+  return value
+}
+
+function readPragmaNumber(db: DatabaseSync, name: PragmaName): number {
+  const value = readPragma(db, name)
+
+  if (typeof value !== 'number') {
+    throw new StateError(`PRAGMA ${name} 不是数字`)
+  }
+
+  return value
+}
+
+function readPragmaBoolean(db: DatabaseSync, name: PragmaName): boolean {
+  const value = readPragma(db, name)
+
+  return value === 1 || value === '1'
+}

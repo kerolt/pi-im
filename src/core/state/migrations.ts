@@ -1,0 +1,149 @@
+import type { DatabaseSync } from 'node:sqlite'
+import { StateError } from './errors.js'
+import { nowIso } from './time.js'
+
+export interface Migration {
+  version: number
+  name: string
+  statements: readonly string[]
+}
+
+const MIGRATIONS_TABLE_SQL = `
+  CREATE TABLE IF NOT EXISTS schema_migrations (
+    version INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    applied_at TEXT NOT NULL
+  ) STRICT
+`
+
+/** 版本化迁移。只允许追加新版本，不修改已经发布的迁移。 */
+export const MIGRATIONS: readonly Migration[] = [
+  {
+    version: 1,
+    name: 'initial_state',
+    statements: [
+      `
+        CREATE TABLE session_bindings (
+          target_key TEXT PRIMARY KEY,
+          bot_id TEXT NOT NULL,
+          channel TEXT NOT NULL,
+          tenant_or_domain TEXT NOT NULL,
+          chat_id TEXT NOT NULL,
+          thread_id TEXT,
+          session_file TEXT NOT NULL,
+          persona_id TEXT NOT NULL,
+          persona_snapshot TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        ) STRICT
+      `,
+      `
+        CREATE INDEX session_bindings_bot_chat
+          ON session_bindings (bot_id, chat_id)
+      `,
+      `
+        CREATE TABLE inbound_events (
+          bot_id TEXT NOT NULL,
+          event_id TEXT NOT NULL,
+          target_key TEXT NOT NULL,
+          received_at TEXT NOT NULL,
+          PRIMARY KEY (bot_id, event_id)
+        ) STRICT
+      `,
+      `
+        CREATE INDEX inbound_events_target
+          ON inbound_events (target_key, received_at)
+      `,
+      `
+        CREATE TABLE turns (
+          id TEXT PRIMARY KEY,
+          bot_id TEXT NOT NULL,
+          event_id TEXT NOT NULL,
+          target_key TEXT NOT NULL,
+          state TEXT NOT NULL CHECK (
+            state IN ('queued', 'running', 'succeeded', 'failed', 'unknown', 'cancelled')
+          ),
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          started_at TEXT,
+          finished_at TEXT,
+          error TEXT,
+          FOREIGN KEY (bot_id, event_id) REFERENCES inbound_events (bot_id, event_id)
+        ) STRICT
+      `,
+      `
+        CREATE INDEX turns_target_state
+          ON turns (target_key, state, created_at)
+      `,
+      `
+        CREATE INDEX turns_state_created
+          ON turns (state, created_at)
+      `,
+    ],
+  },
+]
+
+export const LATEST_SCHEMA_VERSION = MIGRATIONS.reduce(
+  (latest, migration) => Math.max(latest, migration.version),
+  0,
+)
+
+/**
+ * 依次执行尚未应用的迁移。每个迁移在独立事务中执行并记录版本，
+ * 重复调用不会重复执行。
+ */
+export function applyMigrations(db: DatabaseSync): number {
+  assertMigrationOrder()
+  db.exec(MIGRATIONS_TABLE_SQL)
+
+  const applied = new Set(
+    db
+      .prepare('SELECT version FROM schema_migrations')
+      .all()
+      .map((row) => Number(row.version)),
+  )
+  const record = db.prepare(
+    'INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)',
+  )
+
+  for (const migration of MIGRATIONS) {
+    if (applied.has(migration.version)) {
+      continue
+    }
+
+    db.exec('BEGIN IMMEDIATE')
+    try {
+      for (const statement of migration.statements) {
+        db.exec(statement)
+      }
+      record.run(migration.version, migration.name, nowIso())
+      db.exec('COMMIT')
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  return currentSchemaVersion(db)
+}
+
+/** 当前已应用的最大迁移版本，未初始化时返回 0。 */
+export function currentSchemaVersion(db: DatabaseSync): number {
+  const row = db.prepare('SELECT MAX(version) AS version FROM schema_migrations').get()
+  const version = row?.version
+
+  return typeof version === 'number' ? version : 0
+}
+
+function assertMigrationOrder(): void {
+  let previous = 0
+
+  for (const migration of MIGRATIONS) {
+    if (migration.version !== previous + 1) {
+      throw new StateError(
+        `迁移版本必须从 1 开始连续递增，出现 ${migration.version}（前一个为 ${previous}）`,
+      )
+    }
+    previous = migration.version
+  }
+}

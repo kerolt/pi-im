@@ -2,7 +2,7 @@
 
 `pi-im` 是独立的后台网关命令，通过 Pi SDK 管理会话，通过消息渠道适配器连接飞书。
 
-当前仓库已完成基础工程、公共契约、领域配置、配置与凭据加载以及人格文件加载。网关、渠道、CLI、持久化与 Web 模块尚未实现。
+当前仓库已完成基础工程、公共契约、领域配置、配置与凭据加载、人格文件加载以及 SQLite 状态库。网关、渠道、CLI、Pi runtime 与 Web 模块尚未实现。
 
 ## 环境要求
 
@@ -28,12 +28,14 @@ src/
 │   ├── domain/        # Bot 与 PersonaPreset 配置
 │   ├── config/        # 路径、配置、凭据加载
 │   ├── persona/       # Markdown 人格加载
+│   ├── state/         # SQLite 状态库、迁移与恢复记录
 │   └── runtime/       # 会话运行时，目录名称已预留
 tests/
 ├── contracts/
 ├── domain/
 ├── config/
 ├── persona/
+├── state/
 └── fixtures.ts
 ```
 
@@ -94,6 +96,26 @@ description: 回答构建问题
 ```
 
 Frontmatter 保存 `id`、`name` 和可选的 `description`，正文是人格系统提示。文件名必须与 `id` 一致，正文不能为空；ID 重复或任一文件解析失败都会整体报错。人格目录不存在时返回空集合。
+
+## 状态库
+
+状态库位于 `<agentDir>/im/state.db`，使用 Node.js 内置 `node:sqlite`，不引入额外 SQLite 依赖。JSON 配置与 Markdown 人格是权威来源，数据库只保存运行状态与人格快照。
+
+连接使用 `WAL` 日志模式、外键约束和 `busy_timeout`（默认 5000 毫秒）。迁移记录在 `schema_migrations`，每个版本在独立事务中执行，重复打开不会重复应用。
+
+| 表 | 内容 |
+|---|---|
+| `session_bindings` | 按 `target_key` 保存 Pi Session 文件、人格 ID 与人格快照 |
+| `inbound_events` | 以 `(bot_id, event_id)` 为主键的入站去重记录 |
+| `turns` | 任务目标键、事件、状态、时间与错误 |
+
+任务状态为 `queued`、`running`、`succeeded`、`failed`、`unknown`、`cancelled`。`StateStore` 提供三个仓储：
+
+- `bindings`：`upsert`、`findByTargetKey`、`require`、`list`、`delete`
+- `inboundEvents`：`insert` 返回是否为首次接受，`has` 查询是否已接受
+- `turns`：`enqueue`、`claimNext`、`updateState`、`find`、`listByTarget`、`listByState`、`countByState`、`recoverInterruptedTurns`
+
+启动恢复调用 `store.recoverAfterRestart()`：排队任务保留，运行中的任务标记为 `unknown` 并记录错误说明，返回标记数量与剩余排队数量。`store.info()` 返回 Schema 版本、日志模式、外键状态与 `busy_timeout`，供后续 `status` 与 `doctor` 使用。
 
 ## 构建
 

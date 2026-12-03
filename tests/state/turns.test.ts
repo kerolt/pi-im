@@ -1,0 +1,141 @@
+import { DatabaseSync } from 'node:sqlite'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { StateStore } from '../../src/core/state/store.js'
+import { inboundEvent, targetKey, turnInput } from './fixtures.js'
+import { createTempDatabase, removeTempDatabase, type TempDatabase } from './temp.js'
+
+let temp: TempDatabase
+let store: StateStore
+
+beforeEach(async () => {
+  temp = await createTempDatabase()
+  store = StateStore.open({ path: temp.path })
+  store.inboundEvents.insert(inboundEvent())
+})
+
+afterEach(async () => {
+  store.close()
+  await removeTempDatabase(temp)
+})
+
+describe('TurnRepository 入队与领取', () => {
+  it('新任务以 queued 状态入队', () => {
+    const turn = store.turns.enqueue(turnInput())
+
+    expect(turn).toMatchObject({
+      id: 'turn_01',
+      botId: 'support-bot',
+      eventId: 'evt_01',
+      targetKey,
+      state: 'queued',
+    })
+    expect(turn.startedAt).toBeUndefined()
+    expect(turn.finishedAt).toBeUndefined()
+    expect(turn.error).toBeUndefined()
+  })
+
+  it('按创建顺序领取同一目标键的最旧任务', () => {
+    store.turns.enqueue(turnInput({ id: 'turn_02', createdAt: '2026-12-03T08:30:02.000Z' }))
+    store.turns.enqueue(turnInput({ id: 'turn_01', createdAt: '2026-12-03T08:30:01.000Z' }))
+
+    const claimed = store.turns.claimNext(targetKey)
+
+    expect(claimed?.id).toBe('turn_01')
+    expect(claimed?.state).toBe('running')
+    expect(claimed?.startedAt).toBeDefined()
+    expect(store.turns.find('turn_02')?.state).toBe('queued')
+  })
+
+  it('没有排队任务时领取返回 undefined', () => {
+    expect(store.turns.claimNext(targetKey)).toBeUndefined()
+    expect(store.turns.claimNext('other-target')).toBeUndefined()
+  })
+
+  it('不会重复领取正在运行的任务', () => {
+    store.turns.enqueue(turnInput())
+    store.turns.claimNext(targetKey)
+
+    expect(store.turns.claimNext(targetKey)).toBeUndefined()
+  })
+
+  it('不同目标键的任务互不影响', () => {
+    store.inboundEvents.insert(inboundEvent({ eventId: 'evt_02' }))
+    store.turns.enqueue(turnInput())
+    store.turns.enqueue(turnInput({ id: 'turn_02', eventId: 'evt_02', targetKey: 'other-target' }))
+
+    expect(store.turns.claimNext('other-target')?.id).toBe('turn_02')
+    expect(store.turns.find('turn_01')?.state).toBe('queued')
+  })
+
+  it('拒绝没有入站事件的任务', () => {
+    expect(() => store.turns.enqueue(turnInput({ id: 'turn_03', eventId: 'evt_missing' }))).toThrow(
+      /FOREIGN KEY/,
+    )
+  })
+
+  it('拒绝重复的任务 ID', () => {
+    store.turns.enqueue(turnInput())
+
+    expect(() => store.turns.enqueue(turnInput())).toThrow(/UNIQUE|PRIMARY KEY/)
+  })
+})
+
+describe('TurnRepository 状态更新', () => {
+  it('成功结束时记录完成时间', () => {
+    store.turns.enqueue(turnInput())
+    store.turns.claimNext(targetKey)
+
+    const turn = store.turns.updateState('turn_01', 'succeeded')
+
+    expect(turn.state).toBe('succeeded')
+    expect(turn.startedAt).toBeDefined()
+    expect(turn.finishedAt).toBeDefined()
+    expect(turn.error).toBeUndefined()
+  })
+
+  it('失败时保存错误说明', () => {
+    store.turns.enqueue(turnInput())
+
+    const turn = store.turns.updateState('turn_01', 'failed', { error: '模型请求超时' })
+
+    expect(turn.state).toBe('failed')
+    expect(turn.error).toBe('模型请求超时')
+    expect(turn.finishedAt).toBeDefined()
+  })
+
+  it('取消任务记录完成时间', () => {
+    store.turns.enqueue(turnInput())
+
+    expect(store.turns.updateState('turn_01', 'cancelled').finishedAt).toBeDefined()
+  })
+
+  it('更新不存在的任务直接报错', () => {
+    expect(() => store.turns.updateState('missing', 'succeeded')).toThrow('Turn 不存在：missing')
+  })
+
+  it('数据库拒绝未定义的状态', () => {
+    store.turns.enqueue(turnInput())
+
+    const raw = new DatabaseSync(temp.path)
+    expect(() =>
+      raw.prepare("UPDATE turns SET state = 'paused' WHERE id = 'turn_01'").run(),
+    ).toThrow(/CHECK/)
+    raw.close()
+  })
+})
+
+describe('TurnRepository 查询', () => {
+  it('按目标键和状态列出任务', () => {
+    store.inboundEvents.insert(inboundEvent({ eventId: 'evt_02' }))
+    store.turns.enqueue(turnInput())
+    store.turns.enqueue(turnInput({ id: 'turn_02', eventId: 'evt_02' }))
+
+    expect(store.turns.listByTarget(targetKey).map((turn) => turn.id)).toEqual([
+      'turn_01',
+      'turn_02',
+    ])
+    expect(store.turns.listByState('queued')).toHaveLength(2)
+    expect(store.turns.countByState('queued')).toBe(2)
+    expect(store.turns.countByState('running')).toBe(0)
+  })
+})
