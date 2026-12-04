@@ -1,14 +1,10 @@
 import { execFile, spawn } from "node:child_process";
-import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
 import type { PiImPaths } from "../../core/config/paths.js";
 import type { CliIo } from "../io.js";
 import { printJson } from "../io.js";
+import { readManifest } from "../manifest.js";
 import { serviceControl, serviceStatus } from "../systemd/service.js";
 import { SystemdUnavailableError } from "../systemd/systemctl.js";
-
-const PACKAGE_NAME = "pi-im";
-const INSTALL_COMMAND = ["install", "--global", `${PACKAGE_NAME}@latest`];
 
 export interface UpgradeOptions {
   paths: PiImPaths;
@@ -42,9 +38,10 @@ export class UpgradeError extends Error {
  * 服务已安装时重启。配置与状态库的迁移由下次启动自动完成。
  */
 export async function upgradeCommand(options: UpgradeOptions): Promise<void> {
-  const previousVersion = await readPackageVersion();
+  const manifest = readManifest();
+  const previousVersion = manifest.version;
   const serviceInstalled = await detectServiceInstalled(options.paths, options.io);
-  const command = `npm ${INSTALL_COMMAND.join(" ")}`;
+  const command = `npm ${installCommand(manifest.name).join(" ")}`;
 
   if (options.dryRun) {
     const report: UpgradeReport = {
@@ -60,9 +57,9 @@ export async function upgradeCommand(options: UpgradeOptions): Promise<void> {
     return;
   }
 
-  await runInstall(options.io);
+  await runInstall(manifest.name, options.io);
 
-  const newVersion = await readInstalledVersion();
+  const newVersion = await readInstalledVersion(manifest.name);
   let restarted = false;
 
   if (serviceInstalled) {
@@ -90,17 +87,11 @@ export async function upgradeCommand(options: UpgradeOptions): Promise<void> {
 
 /** 读取本包的当前版本。 */
 export async function readPackageVersion(): Promise<string> {
-  const raw = await readFile(
-    fileURLToPath(new URL("../../../package.json", import.meta.url)),
-    "utf8",
-  );
-  const data = JSON.parse(raw) as { version?: unknown };
+  return readManifest().version;
+}
 
-  if (typeof data.version !== "string" || data.version === "") {
-    throw new UpgradeError("package.json 缺少 version 字段");
-  }
-
-  return data.version;
+function installCommand(packageName: string): string[] {
+  return ["install", "--global", `${packageName}@latest`];
 }
 
 async function detectServiceInstalled(paths: PiImPaths, io: CliIo): Promise<boolean> {
@@ -117,9 +108,9 @@ async function detectServiceInstalled(paths: PiImPaths, io: CliIo): Promise<bool
   }
 }
 
-function runInstall(io: CliIo): Promise<void> {
+function runInstall(packageName: string, io: CliIo): Promise<void> {
   return new Promise((resolve, reject) => {
-    const child = spawn("npm", INSTALL_COMMAND, { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn("npm", installCommand(packageName), { stdio: ["ignore", "pipe", "pipe"] });
 
     // npm 的实时输出写标准错误，标准输出留给结果对象。
     child.stdout.on("data", (chunk: Buffer) => {
@@ -142,11 +133,17 @@ function runInstall(io: CliIo): Promise<void> {
   });
 }
 
-async function readInstalledVersion(): Promise<string> {
-  const { stdout } = await execFileAsync("npm", ["ls", "--global", "pi-im", "--json", "--depth=0"]);
+async function readInstalledVersion(packageName: string): Promise<string> {
+  const { stdout } = await execFileAsync("npm", [
+    "ls",
+    "--global",
+    packageName,
+    "--json",
+    "--depth=0",
+  ]);
 
   const data = JSON.parse(stdout) as { dependencies?: Record<string, { version?: unknown }> };
-  const version = data.dependencies?.[PACKAGE_NAME]?.version;
+  const version = data.dependencies?.[packageName]?.version;
 
   if (typeof version !== "string" || version === "") {
     throw new UpgradeError("无法读取全局安装后的版本");

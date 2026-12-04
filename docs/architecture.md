@@ -220,7 +220,7 @@ CLI 通过 Unix Domain Socket 发送 HTTP/JSON 请求。Socket 只允许当前�
 
 ## 构建与运行
 
-- 项目发布为 npm 包 `pi-im`，使用全局安装。
+- 项目发布为 npm 包 `@kerolt/pi-im`，使用全局安装，安装后的命令为 `pi-im`。
 - pnpm 管理依赖和脚本。
 - TypeScript 使用一个 `tsconfig.json`。
 - `tsc` 输出 ESM、source map 和类型声明。

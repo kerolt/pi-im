@@ -9,7 +9,7 @@
 
 ## 决定
 
-项目发布为 npm 包 `pi-im`，使用全局安装。
+项目发布为 npm 包 `@kerolt/pi-im`，使用全局安装，安装后的命令为 `pi-im`。
 
 `pi-im` 声明兼容的 Pi SDK 版本。`pi-im doctor` 检查当前 Pi 与 `pi-im` 使用的 Pi SDK 版本差异。
 

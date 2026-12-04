@@ -50,7 +50,7 @@ describe("pi-im upgrade --dry-run", () => {
     await upgradeCommand({ paths, json: false, dryRun: true, io });
 
     const text = stdout.join("\n");
-    expect(text).toContain("npm install --global pi-im@latest");
+    expect(text).toContain("npm install --global @kerolt/pi-im@latest");
     expect(text).toMatch(/未安装用户服务，跳过重启|将会重启已安装的用户服务/);
   });
 
@@ -63,7 +63,7 @@ describe("pi-im upgrade --dry-run", () => {
     const report = JSON.parse(stdout.join("\n")) as UpgradeReport;
     expect(report).toEqual({
       previousVersion: await readPackageVersion(),
-      command: "npm install --global pi-im@latest",
+      command: "npm install --global @kerolt/pi-im@latest",
       dryRun: true,
       serviceInstalled: report.serviceInstalled,
       willRestart: report.serviceInstalled,

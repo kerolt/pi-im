@@ -19,6 +19,15 @@ export NO_PROXY="$NO_PROXY,open.feishu.cn,larksuite.com"
 
 连接失败时错误信息只保留可读说明、平台返回码与 HTTP 状态码，不会包含请求体中的 `app_id` 与 `app_secret`。
 
+## 安装
+
+```bash
+npm install -g @kerolt/pi-im
+pi-im --version
+```
+
+包名为 `@kerolt/pi-im`，安装后的命令仍是 `pi-im`。此前安装过旧包 `pi-im` 时先执行 `npm uninstall -g pi-im`，否则两个包都会创建同名的 `pi-im` 命令，实际执行哪个取决于链接顺序。
+
 ## 常用脚本
 
 | 命令 | 作用 |
@@ -221,7 +230,7 @@ CLI 使用 Commander.js，包内提供 `pi-im` 命令：
 - `pi-im logs [--lines <n>]`：读取 journald 中当前单元的最近记录。
 - `pi-im send --bot <id> --chat <chatId> [--thread] [--tenant] [--text|--text-file] [--image] [--file]`：通过运行中的服务主动发送消息，支持文本、图片与文件附件。
 - `pi-im service install | status | uninstall`：生成、查询与移除用户服务。
-- `pi-im upgrade [--dry-run]`：读取当前版本后执行 `npm install --global pi-im@latest`，安装成功后读取实际版本，服务已安装时自动重启，未安装时跳过；`--dry-run` 只输出命令与重启计划，不安装不联网。升级不改数据库与配置，迁移在下次启动时自动完成。
+- `pi-im upgrade [--dry-run]`：读取当前版本后执行 `npm install --global @kerolt/pi-im@latest`，安装成功后读取实际版本，服务已安装时自动重启，未安装时跳过；`--dry-run` 只输出命令与重启计划，不安装不联网。升级不改数据库与配置，迁移在下次启动时自动完成。
 
 配置文件按 `schemaVersion` 迁移：低于当前版本时先在同一个 `im` 目录写 `config.json.bak-<ISO8601>` 备份（权限 `0600`），在配置锁内迁移并原子回写；高于当前版本直接报错；迁移失败时原文件不变、不保留本次备份。已是当前版本不备份，首次运行无文件时返回默认配置。`pi-im doctor` 会报告当前配置版本。
 

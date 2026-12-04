@@ -1,9 +1,20 @@
 {
-  "name": "pi-im",
+  "name": "@kerolt/pi-im",
   "version": "0.1.0",
   "description": "通过 Pi SDK 与消息渠道连接的后台网关",
   "type": "module",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kerolt/pi-im.git"
+  },
+  "bugs": {
+    "url": "https://github.com/kerolt/pi-im/issues"
+  },
+  "homepage": "https://github.com/kerolt/pi-im#readme",
+  "publishConfig": {
+    "access": "public"
+  },
   "engines": {
     "node": ">=24"
   },

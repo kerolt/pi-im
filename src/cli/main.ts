@@ -39,8 +39,10 @@ import { statusCommand } from "./commands/status.js";
 import { upgradeCommand } from "./commands/upgrade.js";
 import { doctorCommand } from "./doctor.js";
 import { type CliIo, systemIo } from "./io.js";
+import { readManifest } from "./manifest.js";
 
-export const CLI_VERSION = "0.1.0";
+/** 命令版本取自包自身 package.json，与发布版本只有一处来源。 */
+export const CLI_VERSION = readManifest().version;
 
 interface CommonOptions {
   json?: boolean;
