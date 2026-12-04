@@ -37,6 +37,7 @@ pi-im --version
 | `pnpm test` | 运行 Vitest 测试 |
 | `pnpm lint` | 运行 Biome 格式与静态检查 |
 | `pnpm build` | 用 `tsc` 构建到 `dist/` |
+| `pnpm check:pack` | 构建后校验 npm 产物清单 |
 
 ## 目录结构
 
@@ -310,6 +311,19 @@ Bot 输入是完整 Bot JSON，PersonaPreset 输入是 Markdown Frontmatter 文�
 ## 构建
 
 `tsconfig.json` 负责构建，`tsc` 输出 ESM、source map、类型声明到 `dist/`，并保留 `core` 与 `cli` 的目录结构。`tsconfig.test.json` 只用于把 `tests/` 纳入类型检查，不参与构建。
+
+## 发布
+
+推送到 `main` 与提交合并请求时运行 `.github/workflows/ci.yml`：安装依赖后依次执行类型检查、测试、静态检查、构建，再用 `pnpm check:pack` 校验产物包含 `package.json`、`README.md`、`LICENSE` 与 `dist/cli/index.js`，并且不接受 `dist/` 与这三个文件之外的任何路径。
+
+发布由 tag 触发，tag 形式为 `v<version>`，与 `package.json` 的 `version` 一致：
+
+```bash
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+`.github/workflows/publish.yml` 在 tag 上重跑同一组验收，然后校验 tag 与版本一致、该版本尚未出现在 npm registry，再用 `npm publish --access public --provenance` 发布；发布成功后创建附 `tgz` 与 `SHA256SUMS` 的 GitHub Release。仓库需要配置 `NPM_TOKEN` secret，使用只对 `@kerolt` 作用域有发布权限的 Granular access token；版本不一致或版本已存在时流水线直接失败。
 
 ## 文档
 
