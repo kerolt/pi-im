@@ -23,7 +23,7 @@ let handles: SessionHandle[];
 
 beforeEach(async () => {
   env = await createRuntimeEnv();
-  runtime = await PiRuntime.create({ agentDir: env.agentDir });
+  runtime = await PiRuntime.create({ agentDir: env.agentDir, sessionDir: env.sessionDir });
   handles = [];
 });
 

@@ -133,7 +133,7 @@ describe("CLI Bot 连接错误路径", () => {
     await expect(
       botConnectCommand({
         id: "support-bot",
-        socketPath: `${fixture.paths.imDir}/missing.sock`,
+        socketPath: `${fixture.paths.dataDir}/missing.sock`,
         json: false,
         io,
       }),

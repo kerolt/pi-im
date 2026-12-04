@@ -5,19 +5,21 @@ import { join } from "node:path";
 export interface RuntimeTestEnv {
   root: string;
   agentDir: string;
+  sessionDir: string;
   workspace: string;
 }
 
-/** 创建一次测试专用的 agentDir 与工作区。 */
+/** 创建一次测试专用的 agentDir、会话目录与工作区。 */
 export async function createRuntimeEnv(): Promise<RuntimeTestEnv> {
   const root = await mkdtemp(join(tmpdir(), "pi-im-runtime-"));
   const agentDir = join(root, "agent");
+  const sessionDir = join(root, "data", "sessions");
   const workspace = join(root, "workspace");
 
   await mkdir(agentDir, { recursive: true });
   await mkdir(workspace, { recursive: true });
 
-  return { root, agentDir, workspace };
+  return { root, agentDir, sessionDir, workspace };
 }
 
 export async function removeRuntimeEnv(env: RuntimeTestEnv): Promise<void> {

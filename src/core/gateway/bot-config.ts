@@ -1,5 +1,9 @@
 import type { PiImPaths } from "../config/paths.js";
-import { readPiImConfigOrDefault, withImDirLock, writePiImConfigAtomic } from "../config/store.js";
+import {
+  readPiImConfigOrDefault,
+  withDataDirLock,
+  writePiImConfigAtomic,
+} from "../config/store.js";
 import type { Bot, ModelRef } from "../domain/bot.js";
 import { GatewayError } from "./errors.js";
 
@@ -18,7 +22,7 @@ export interface BotModelRequest extends BotConfigRequest {
 }
 
 /**
- * Bot 单字段配置写入：在 `withImDirLock` 下读配置、替换目标 Bot、
+ * Bot 单字段配置写入：在 `withDataDirLock` 下读配置、替换目标 Bot、
  * 校验并原子写入。配置文件缺失或其中没有该 Bot 时直接报错，
  * 不凭内存快照补写。
  */
@@ -28,7 +32,7 @@ export async function updateBotConfig(
 ): Promise<Bot> {
   const { paths, botId } = request;
 
-  return withImDirLock(paths.imDir, async () => {
+  return withDataDirLock(paths.dataDir, async () => {
     const config = await readPiImConfigOrDefault(paths.configPath);
     const index = config.bots.findIndex((bot) => bot.id === botId);
     const current = index >= 0 ? config.bots[index] : undefined;

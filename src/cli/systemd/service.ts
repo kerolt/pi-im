@@ -1,5 +1,5 @@
 import { lstat, mkdir, readFile, rm } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import type { PiImPaths } from "../../core/config/paths.js";
 import { writeFileAtomic } from "../../core/config/store.js";
@@ -155,6 +155,7 @@ export interface InstallReport extends ServiceStatusReport {
 
 /** 生成、启用并启动用户服务。只覆盖带本项目管理标记的单元。 */
 export async function serviceInstall(options: ServiceCommandOptions): Promise<InstallReport> {
+  assertDefaultDataDir(options.paths);
   const resolved = resolveOptions(options);
 
   await assertSystemdAvailable();
@@ -310,13 +311,16 @@ export interface UninstallReport {
   dataPath: string;
 }
 
-/**
- * 校验单元声明的 agent directory 与当前选择一致。
- * 数据删除只针对单元自己描述的数据目录。
- */
-export function assertUnitMatchesDataDir(unitContent: string, imDir: string): void {
-  if (!unitUsesAgentDirectory(unitContent, dirname(resolve(imDir)))) {
-    throw new SystemdUnavailableError(`数据目录与单元不一致：${resolve(imDir)}`);
+function assertDefaultDataDir(paths: PiImPaths): void {
+  if (paths.dataDir !== join(paths.agentDir, "im")) {
+    throw new SystemdUnavailableError("systemd 安装和卸载只支持默认数据目录，请使用 <agentDir>/im");
+  }
+}
+
+/** 校验单元声明的 agent directory 与当前选择一致。 */
+export function assertUnitMatchesAgentDir(unitContent: string, agentDir: string): void {
+  if (!unitUsesAgentDirectory(unitContent, agentDir)) {
+    throw new SystemdUnavailableError(`Pi 共享目录与单元不一致：${agentDir}`);
   }
 }
 
@@ -325,6 +329,7 @@ export function assertUnitMatchesDataDir(unitContent: string, imDir: string): vo
  * 选中服务所属的整个 im 数据目录，默认保留。
  */
 export async function serviceUninstall(options: ServiceCommandOptions): Promise<UninstallReport> {
+  assertDefaultDataDir(options.paths);
   const resolved = resolveOptions(options);
   const interactive = options.interactive ?? process.stdin.isTTY === true;
 
@@ -334,9 +339,9 @@ export async function serviceUninstall(options: ServiceCommandOptions): Promise<
 
   await assertSystemdAvailable();
   const loaded = await assertOwnedLoadedUnit(resolved);
-  const dataDir = resolved.paths.imDir;
+  const { agentDir, dataDir } = resolved.paths;
 
-  assertUnitMatchesDataDir(loaded.content, dataDir);
+  assertUnitMatchesAgentDir(loaded.content, agentDir);
 
   await requireSuccess(systemctl(["stop", resolved.unitName]), "stop");
   await requireSuccess(systemctl(["disable", resolved.unitName]), "disable");
@@ -362,8 +367,8 @@ export async function serviceUninstall(options: ServiceCommandOptions): Promise<
 }
 
 /** 删除确认后的整个 im 数据目录（含凭据与会话）。 */
-export async function removeImDataDir(imDir: string): Promise<void> {
-  await rm(imDir, { recursive: true, force: true });
+export async function removeImDataDir(dataDir: string): Promise<void> {
+  await rm(dataDir, { recursive: true, force: true });
 }
 
 function defaultConfirm(): (question: string) => Promise<boolean> {

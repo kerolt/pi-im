@@ -183,7 +183,7 @@ describe("run 启停", () => {
       "无法连接控制服务",
     );
 
-    const store = StateStore.open({ path: `${fixture.paths.imDir}/state.db` });
+    const store = StateStore.open({ path: `${fixture.paths.dataDir}/state.db` });
     store.close();
   });
 });

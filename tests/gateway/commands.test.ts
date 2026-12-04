@@ -1,10 +1,12 @@
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { deliveryTargetKey } from "../../src/core/contracts/target.js";
 import type { GatewayEvent } from "../../src/core/gateway/events.js";
 import type { Gateway } from "../../src/core/gateway/gateway.js";
 import { inbound } from "./fixtures.js";
 import {
+  ADMIN_ID,
   createGateway,
   createGatewayTestEnv,
   disposeGatewayTestEnv,
@@ -421,6 +423,179 @@ describe("/compact", () => {
 
     expect(turnText(accepted.turnId)).toContain("没有已建立的会话");
     expect(await readEvidence(testEnv)).toEqual([]);
+  });
+});
+
+describe("/workspace", () => {
+  async function makeWorkspace(name: string): Promise<string> {
+    if (env === undefined) {
+      throw new Error("测试环境未创建");
+    }
+
+    const path = join(env.root, name);
+    await mkdir(path, { recursive: true });
+
+    return path;
+  }
+
+  function adminCommand(text: string, eventId: string): ReturnType<typeof inbound> {
+    return inbound({
+      eventId,
+      senderId: ADMIN_ID,
+      trigger: { kind: "command", command: text.split(/\s+/)[0] ?? text },
+      blocks: [{ kind: "text", text }],
+    });
+  }
+
+  it("不带参数显示生效工作区、来源与用法", async () => {
+    const testEnv = await setup();
+
+    currentGateway().accept(command("/workspace", "evt_ws_show"));
+    await currentGateway().drain();
+
+    const text = notices().at(-1) ?? "";
+
+    expect(text).toContain(`当前工作区：${testEnv.workspace}`);
+    expect(text).toContain("来源：Bot 默认");
+    expect(text).toContain("用法：/workspace");
+    // 输出必须使用真实换行，不能把转义符当正文打印。
+    expect(text).not.toContain("\\n");
+  });
+
+  it("非管理员不能切换工作区", async () => {
+    const testEnv = await setup();
+    const target = await makeWorkspace("ws-denied");
+
+    currentGateway().accept(command(`/workspace ${target}`, "evt_ws_denied"));
+    await currentGateway().drain();
+
+    expect(notices().at(-1)).toContain("只有管理员可以切换工作区");
+    expect(testEnv.state.workspaces.list()).toEqual([]);
+  });
+
+  it("拒绝相对路径与不存在的目录", async () => {
+    const testEnv = await setup();
+
+    currentGateway().accept(adminCommand("/workspace relative/path", "evt_ws_relative"));
+    await currentGateway().drain();
+
+    expect(notices().at(-1)).toContain("工作区必须是绝对路径或 ~/ 开头的路径");
+
+    const missing = join(testEnv.root, "missing-workspace");
+
+    currentGateway().accept(adminCommand(`/workspace ${missing}`, "evt_ws_missing"));
+    await currentGateway().drain();
+
+    expect(notices().at(-1)).toContain(`工作区必须是已存在的目录：${missing}`);
+  });
+
+  it("管理员切换后下一条消息在原会话文件上使用新目录", async () => {
+    const testEnv = await setup();
+    const targetKey = deliveryTargetKey(inbound().target);
+
+    currentGateway().accept(inbound({ eventId: "evt_ws_first" }));
+    await currentGateway().drain();
+
+    const binding = testEnv.state.bindings.require(targetKey);
+    const firstHandle = currentGateway().session(targetKey);
+
+    if (firstHandle === undefined) {
+      throw new Error("会话未加载");
+    }
+
+    expect(firstHandle.session.sessionManager.getCwd()).toBe(testEnv.workspace);
+
+    const other = await makeWorkspace("ws-switch");
+
+    currentGateway().accept(adminCommand(`/workspace ${other}`, "evt_ws_switch"));
+    await currentGateway().drain();
+
+    expect(notices().at(-1)).toContain(`已切换工作区：${other}`);
+    expect(testEnv.state.workspaces.findByTargetKey(targetKey)?.workspace).toBe(other);
+
+    currentGateway().accept(inbound({ eventId: "evt_ws_second" }));
+    await currentGateway().drain();
+
+    const reopened = currentGateway().session(targetKey);
+
+    if (reopened === undefined) {
+      throw new Error("会话未加载");
+    }
+
+    expect(reopened.sessionFile).toBe(binding.sessionFile);
+    expect(reopened.session.sessionManager.getCwd()).toBe(other);
+  });
+
+  it("/workspace default 删除覆盖并回到 Bot 默认目录", async () => {
+    const testEnv = await setup();
+    const targetKey = deliveryTargetKey(inbound().target);
+    const other = await makeWorkspace("ws-default");
+
+    currentGateway().accept(inbound({ eventId: "evt_ws_default_first" }));
+    await currentGateway().drain();
+
+    currentGateway().accept(adminCommand(`/workspace ${other}`, "evt_ws_default_set"));
+    await currentGateway().drain();
+
+    currentGateway().accept(adminCommand("/workspace default", "evt_ws_default_clear"));
+    await currentGateway().drain();
+
+    expect(notices().at(-1)).toContain("已恢复 Bot 默认工作区");
+    expect(testEnv.state.workspaces.findByTargetKey(targetKey)).toBeUndefined();
+
+    currentGateway().accept(inbound({ eventId: "evt_ws_default_second" }));
+    await currentGateway().drain();
+
+    const reopened = currentGateway().session(targetKey);
+
+    if (reopened === undefined) {
+      throw new Error("会话未加载");
+    }
+
+    expect(reopened.session.sessionManager.getCwd()).toBe(testEnv.workspace);
+  });
+
+  it("/status 显示覆盖来源，/new 删除覆盖", async () => {
+    const testEnv = await setup();
+    const targetKey = deliveryTargetKey(inbound().target);
+    const other = await makeWorkspace("ws-status");
+
+    currentGateway().accept(adminCommand(`/workspace ${other}`, "evt_ws_status_set"));
+    await currentGateway().drain();
+
+    const status = currentGateway().accept(command("/status", "evt_ws_status"));
+    await currentGateway().drain();
+
+    if (!status.accepted) {
+      throw new Error("命令未被接受");
+    }
+
+    expect(turnText(status.turnId)).toContain(`工作区：${other}`);
+    expect(turnText(status.turnId)).toContain("工作区来源：聊天覆盖");
+
+    currentGateway().accept(command("/new", "evt_ws_status_new"));
+    await currentGateway().drain();
+
+    expect(testEnv.state.workspaces.findByTargetKey(targetKey)).toBeUndefined();
+  });
+
+  it("会话忙碌时拒绝切换", async () => {
+    const testEnv = await setup({ delayMs: 1500 });
+    const other = await makeWorkspace("ws-busy");
+    const running = currentGateway().accept(inbound({ eventId: "evt_ws_busy" }));
+
+    if (!running.accepted) {
+      throw new Error("消息未被接受");
+    }
+
+    await waitFor(() => testEnv.state.turns.find(running.turnId)?.state === "running");
+
+    currentGateway().accept(adminCommand(`/workspace ${other}`, "evt_ws_busy_cmd"));
+    await waitFor(() => notices().length > 0);
+
+    expect(notices().at(-1)).toContain("暂时无法切换工作区");
+
+    await currentGateway().drain();
   });
 });
 

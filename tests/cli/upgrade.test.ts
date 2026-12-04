@@ -72,16 +72,16 @@ describe("pi-im upgrade --dry-run", () => {
   });
 
   it("旧版本配置在 dry-run 过程中完全不变", async () => {
-    const configPath = join(paths.imDir, "config.json");
+    const configPath = join(paths.dataDir, "config.json");
     const raw = `${JSON.stringify({ bots: [botConfig] }, null, 2)}\n`;
 
-    await mkdir(paths.imDir, { recursive: true, mode: 0o700 });
+    await mkdir(paths.dataDir, { recursive: true, mode: 0o700 });
     await writeFile(configPath, raw, "utf8");
 
     const { io } = captureIo();
     await upgradeCommand({ paths, json: true, dryRun: true, io });
 
     expect(await readFile(configPath, "utf8")).toBe(raw);
-    expect((await readdir(paths.imDir)).sort()).toEqual(["config.json"]);
+    expect((await readdir(paths.dataDir)).sort()).toEqual(["config.json"]);
   });
 });

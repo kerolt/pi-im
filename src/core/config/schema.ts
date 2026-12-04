@@ -16,7 +16,7 @@ export const RuntimeConfigSchema = Type.Object(
 export type RuntimeConfig = Static<typeof RuntimeConfigSchema>;
 
 /**
- * `~/.pi/agent/im/config.json` 的内容。
+ * `dataDir/config.json` 的内容。
  * 普通配置只保存机器人配置和运行时限制，凭据值存放在独立的凭据文件。
  */
 export const PiImConfigSchema = Type.Object(

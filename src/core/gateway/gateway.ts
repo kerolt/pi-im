@@ -12,7 +12,7 @@ import type { RuntimeEvent } from "../runtime/events.js";
 import type { PiRuntime } from "../runtime/runtime.js";
 import type { SessionHandle } from "../runtime/session-handle.js";
 import type { StateStore } from "../state/store.js";
-import type { Turn } from "../state/types.js";
+import type { SessionBinding, Turn } from "../state/types.js";
 import { persistBotModel, persistBotPersona } from "./bot-config.js";
 import {
   type CommandServices,
@@ -64,7 +64,7 @@ export class Gateway {
   readonly inbound: InboundService;
   readonly paths: PiImPaths;
   readonly #runtime: PiRuntime;
-  readonly #bots: Map<string, Bot>;
+  readonly #bots = new Map<string, Bot>();
   readonly #personas: Map<string, PersonaPreset>;
   readonly #listeners = new Set<GatewayEventListener>();
   readonly #commands: CommandServices;
@@ -129,6 +129,12 @@ export class Gateway {
         this.#bots.set(updated.id, updated);
 
         return updated;
+      },
+      deleteWorkspace: (targetKey) => {
+        this.state.workspaces.delete(targetKey);
+      },
+      setWorkspace: async (targetKey, workspace) => {
+        this.state.workspaces.upsert(targetKey, workspace);
       },
     };
     this.#interactions = new InteractionCoordinator({
@@ -223,6 +229,26 @@ export class Gateway {
     };
   }
 
+  hasBot(id: string): boolean {
+    return this.#bots.has(id);
+  }
+
+  /** 运行期加入配置文件中的新 Bot。 */
+  addBot(bot: Bot, persona: PersonaPreset): void {
+    if (this.#bots.has(bot.id)) throw new GatewayError(`Bot 已存在：${bot.id}`);
+
+    if (persona.id !== bot.personaId) {
+      throw new GatewayError(`Bot ${bot.id} 引用的人格与传入人格不一致：${persona.id}`);
+    }
+
+    this.#personas.set(persona.id, persona);
+    this.#bots.set(bot.id, bot);
+  }
+
+  addPersona(persona: PersonaPreset): void {
+    this.#personas.set(persona.id, persona);
+  }
+
   /** 卡片按钮回答：交给交互协调器校验并结算。 */
   answerInteraction(answer: InteractionAnswer): InteractionAnswerOutcome {
     return this.#interactions.answerInteraction(answer);
@@ -255,7 +281,7 @@ export class Gateway {
         throw new ControlError(409, `目标已绑定其他会话文件：${targetKey}`);
       }
 
-      return bindingSummary(existing);
+      return this.#summaryWithWorkspace(existing, targetKey);
     }
 
     const occupied = this.state.bindings
@@ -289,7 +315,15 @@ export class Gateway {
 
     this.router.evict(targetKey);
 
-    return bindingSummary(binding);
+    return this.#summaryWithWorkspace(binding, targetKey);
+  }
+
+  /** 绑定摘要附带生效工作区，供控制接口与 CLI 展示。 */
+  #summaryWithWorkspace(binding: SessionBinding, targetKey: string): SessionBindingSummary {
+    const bot = this.#bots.get(binding.botId);
+    const workspace = this.state.workspaces.findByTargetKey(targetKey)?.workspace ?? bot?.workspace;
+
+    return bindingSummary(binding, workspace);
   }
 
   /** 解除目标键的会话绑定并释放缓存。绑定不存在时返回 404。 */
@@ -308,7 +342,11 @@ export class Gateway {
       throw new ControlError(404, `会话绑定不存在：${targetKey}`);
     }
 
+    const bot = this.#bots.get(binding.botId);
+    const workspace = this.state.workspaces.findByTargetKey(targetKey)?.workspace ?? bot?.workspace;
+
     this.state.transaction(() => {
+      this.state.workspaces.delete(targetKey);
       if (!this.state.bindings.delete(targetKey)) {
         throw new GatewayError(`会话绑定删除失败：${targetKey}`);
       }
@@ -316,7 +354,7 @@ export class Gateway {
 
     this.router.evict(targetKey);
 
-    return bindingSummary(binding);
+    return bindingSummary(binding, workspace);
   }
 
   #requireEnabledBot(botId: string): Bot {

@@ -17,7 +17,7 @@ let handle: SessionHandle | undefined;
 
 beforeEach(async () => {
   env = await createRuntimeEnv();
-  runtime = await PiRuntime.create({ agentDir: env.agentDir });
+  runtime = await PiRuntime.create({ agentDir: env.agentDir, sessionDir: env.sessionDir });
 });
 
 afterEach(async () => {

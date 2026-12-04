@@ -55,16 +55,18 @@ Pi 扩展的 `ctx.ui.select`、`ctx.ui.confirm` 与 `ctx.ui.input` 会转成聊�
 
 ## 聊天控制命令
 
-飞书聊天中提供 `/help`、`/status`、`/new`、`/stop`、`/steer`、`/compact`、`/preset`（别名 `/persona`）、`/model` 与 `/history`。命令由网关分发，不调用模型。
+飞书聊天中提供 `/help`、`/status`、`/new`、`/stop`、`/steer`、`/compact`、`/preset`（别名 `/persona`）、`/model`、`/workspace` 与 `/history`。命令由网关分发，不调用模型。
 
 - 访问策略同普通消息：群聊命令必须由渠道确认的 @机器人 或直接回复触发（`InboundTrigger.via`）；命令白名单在分发时校验，未授权与未知命令会得到提示。满足触发条件后，命令由网关执行，不进入模型。命令别名与规范名都可以写进白名单。
 - `/help`、`/status`、`/new`、`/compact`、`/preset`、`/model`、`/history` 作为普通回合排队，排在已有任务边界；`/new` 在忙碌或队列非空时拒绝。
-- `/stop` 与 `/steer` 不排队，直接作用于当前活跃会话；`/stop` 不清除排队消息。
+- `/stop`、`/steer` 与 `/workspace` 不排队，直接作用于当前会话；`/stop` 不清除排队消息。
 - 命令事件与普通消息共用持久去重；回复失败不重放控制副作用。
 
-`/preset` 不带参数返回当前默认人格与可用人格列表，当前项带标记；`/preset <id>` 仅 `access.admins` 中的发送者可用。切换时在 `withImDirLock` 下读 `config.json`、替换 `personaId`、校验并原子写入，写盘成功后才更新内存中的 Bot。人格不存在、与当前默认相同时只提示不写文件；配置文件缺失或其中没有该 Bot 时命令失败，提示用 `pi-im service restart` 重启服务。新会话使用新人格，已绑定的会话沿用创建时的快照，`/new` 后生效。
+`/preset` 不带参数返回当前默认人格与可用人格列表，当前项带标记；`/preset <id>` 仅 `access.admins` 中的发送者可用。切换时先在数据目录锁内读取 `config.json`、替换 `personaId`、校验并原子写入，写盘成功后才更新内存中的 Bot。人格不存在、与当前默认相同时只提示不写文件；配置文件缺失或其中没有该 Bot 时命令失败，提示用 `pi-im service restart` 重启服务。新会话使用新人格，已绑定的会话沿用创建时的快照，`/new` 后生效。
 
-`/model` 不带参数返回当前会话模型、Bot 默认模型与按 provider 分组的可用模型（每个 provider 最多 10 个，超出注明剩余数量；无可用模型时提示检查 Pi 的 `auth.json` 与 `models.json`）。`/model <provider>/<id>` 仅管理员可执行，格式错误只返回用法，模型未注册时返回不可用并附建议，与当前默认相同时不写文件；`/model default` 清除 `bot.model`。切换与 `/preset` 共用同一把 `withImDirLock` 与原子写入，先写配置文件再更新内存中的 Bot，新会话生效，当前会话需 `/new` 才切换。
+`/model` 不带参数返回当前会话模型、Bot 默认模型与按 provider 分组的可用模型（每个 provider 最多 10 个，超出注明剩余数量；无可用模型时提示检查 Pi 的 `auth.json` 与 `models.json`）。`/model <provider>/<id>` 仅管理员可执行，格式错误只返回用法，模型未注册时返回不可用并附建议，与当前默认相同时不写文件；`/model default` 清除 `bot.model`。切换与 `/preset` 共用同一把数据目录锁与原子写入，先写配置文件再更新内存中的 Bot，新会话生效，当前会话需 `/new` 才切换。
+
+`/workspace` 不带参数显示当前生效路径、来源（聊天覆盖或 Bot 默认）、Bot 默认路径与用法。`/workspace <绝对路径或 ~/路径>` 仅 `access.admins` 可用，路径必须存在且是目录、长度不超过 4096，写入覆盖后释放该聊天的会话缓存，下一条消息在原会话文件上按新目录打开；`/workspace default` 删除覆盖，回到 `bot.workspace`。会话忙碌或队列非空时拒绝切换。
 
 `/history` 显示当前会话最近 10 条消息，`/history <n>` 显示最近 n 条（1 到 30 的整数，越界或非整数只提示用法）。每条包含角色（用户、助手、工具）与本地时间 `HH:MM`；内容超过 200 字时截断并标注“已截断”，工具结果只显示工具名，不输出参数与结果内容；思考等级、模型变更等非消息记录不会出现，分支按当前分支读取。没有已绑定会话时提示发送消息会自动创建，命令不创建会话，也不调用模型。会话文件损坏等读取失败会让回合失败并输出原因。
 
@@ -124,15 +126,14 @@ Bot 与 PersonaPreset 的写命令使用文件输入：
 
 | 命令 | 输入 |
 |---|---|
-| `pi-im bot add --file <json>` | 完整 Bot JSON |
-| `pi-im bot update <id> --file <json>` | 完整 Bot JSON，ID 必须与目标一致 |
-| `pi-im bot add/update --credentials <json>` | 该 Bot 的凭据字段对象 |
+| `pi-im bot add --file <json>` | 完整 Bot JSON，可用 `--workspace` 指定工作区 |
+| `pi-im bot update <id> --file <json>` | 完整 Bot JSON，ID 必须与目标一致，可用 `--credentials` 提供凭据 |
 | `pi-im persona create --file <md>` | Markdown Frontmatter |
 | `pi-im persona update <id> --file <md>` | Markdown Frontmatter，ID 必须与目标一致 |
 
-用文件提供凭据值。配置和人格以原子替换方式写入，同一 `im` 目录的写命令通过配置锁串行执行。进程异常退出后，配置锁可在过期时回收。空目录可以直接完成首次配置。
+配置和人格以原子替换方式写入，同一数据目录的写命令通过配置锁串行执行。进程异常退出后，配置锁可在过期时回收。空目录可以直接完成首次配置。扫码添加会写入新凭据，并调用 `POST /v1/reload` 让运行中的服务立即加载新 Bot；文件入口使用凭据文件中已有的引用，`bot update --credentials` 用文件提供凭据值。写入后凭据文件保持 `0600`。
 
-写命令只修改持久配置，下一次 `pi-im run` 启动时生效。运行中的进程继续使用启动时的配置与人格快照。`list` 与 `show` 优先查询运行中的控制服务，仅当控制服务未运行时读取磁盘配置，因此可以在启动前完成首次配置与核验。
+写命令修改持久配置，由下一次 `pi-im run` 加载生效；扫码添加除外，它会请求运行中的服务立即加载新 Bot。运行中的进程继续使用启动时的配置与人格快照。`list` 与 `show` 优先查询运行中的控制服务，仅当控制服务未运行时读取磁盘配置，因此可以在启动前完成首次配置与核验。
 
 ## 主动投递
 
@@ -149,3 +150,13 @@ Bot 与 PersonaPreset 的写命令使用文件输入：
 `tenantOrDomain` 缺省时从会话绑定推导：按 `botId`、`chatId` 与可选 `threadId` 查找绑定，只接受唯一的取值，找不到或存在多个取值时要求显式传入；绑定渠道与 Bot 渠道不一致时直接拒绝。
 
 失败分类：Bot 不存在为 404；Bot 停用或渠道未连接为 409；请求体不合法、绑定推导失败、附件不可读、渠道能力不支持话题/图片/文件为 400；渠道返回失败或结果未知为 502。主动投递不创建 Turn，也不写投递回执。
+
+## Bot onboarding 与工作区
+
+`pi-im bot add` 不带 `--file` 时进入渠道 onboarding。当前注册表提供 `feishu`，终端展示二维码和注册链接，扫码后由官方 SDK 创建应用并返回 `appId`、`appSecret` 与扫码用户 `open_id`。扫码用户会写入 `admins` 和 `directUsers`。扫码路径不支持 `--json`。
+
+`bot add --file <path>` 保留文件入口。`--workspace` 可用于扫码和文件入口，并覆盖文件中的工作区。`--file` 与 `--channel`、`--bot-id`、`--name`、`--persona`、`--credentials` 同时出现时报错。文件入口使用数据目录中已有的凭据引用，省略 `workspace` 时使用默认工作区。新 Bot 默认工作区为 `PI_IM_WORKSPACE`、`$HOME/.pi/im`，运行期工作区覆盖由聊天命令 `/workspace` 写入状态库。
+
+共享 Pi 目录继续由 `PI_CODING_AGENT_DIR` 和 `--agent-dir` 控制。pi-im 数据目录由 `PI_IM_DATA_DIR` 和全局 `--data-dir` 控制，默认是 `<agentDir>/im`。服务安装和卸载要求使用默认数据目录。
+
+`POST /v1/reload` 会读取配置、凭据和人格目录，只加入新 Bot 与新人格，并自动连接新 Bot。连接失败会写入响应结果，配置已经写入磁盘。`/workspace`、`/new` 和 `session unbind` 会管理聊天工作区覆盖。会话列表和状态输出包含当前工作区。

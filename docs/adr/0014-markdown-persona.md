@@ -9,7 +9,7 @@
 
 ## 决定
 
-PersonaPreset 保存为 Markdown 文件，位于 `~/.pi/agent/im/personas/`。
+PersonaPreset 保存为 Markdown 文件，位于 `dataDir/personas/`。
 
 Frontmatter 保存 ID、名称和说明，正文保存人格系统提示。CLI 提供创建、查看、修改和删除命令。
 

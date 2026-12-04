@@ -8,6 +8,7 @@ import { currentSchemaVersion } from "./migrations.js";
 import { SessionBindingRepository } from "./session-bindings.js";
 import { TurnRepository } from "./turns.js";
 import type { RecoveryReport, StateDatabaseInfo } from "./types.js";
+import { WorkspaceRepository } from "./workspaces.js";
 
 const PRAGMA_NAMES = ["journal_mode", "foreign_keys", "busy_timeout"] as const;
 
@@ -25,6 +26,7 @@ export class StateStore {
   readonly turns: TurnRepository;
   readonly deliveryReceipts: DeliveryReceiptRepository;
   readonly interactions: InteractionRepository;
+  readonly workspaces: WorkspaceRepository;
   readonly #db: DatabaseSync;
 
   private constructor(db: DatabaseSync) {
@@ -34,6 +36,7 @@ export class StateStore {
     this.turns = new TurnRepository(db);
     this.deliveryReceipts = new DeliveryReceiptRepository(db);
     this.interactions = new InteractionRepository(db);
+    this.workspaces = new WorkspaceRepository(db);
   }
 
   /** 打开状态库并执行版本化迁移。 */

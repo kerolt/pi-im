@@ -8,7 +8,7 @@ import type {
   SendInput,
   SendOptions,
 } from "@larksuiteoapi/node-sdk";
-import { LarkChannelError, type LarkChannelOptions } from "@larksuiteoapi/node-sdk";
+import { Domain, LarkChannelError, type LarkChannelOptions } from "@larksuiteoapi/node-sdk";
 import { fileTypeFromBuffer } from "file-type";
 import type {
   ChannelAdapter,
@@ -466,6 +466,7 @@ function transportOptions(credentials: ChannelCredentials): LarkChannelOptions {
   return {
     appId,
     appSecret,
+    ...(credentials.tenantBrand === "lark" ? { domain: Domain.Lark } : {}),
     includeRawEvent: true,
     safety: { chatQueue: { enabled: false } },
     policy: { dmMode: "open", requireMention: false, respondToMentionAll: true },

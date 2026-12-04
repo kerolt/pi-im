@@ -25,6 +25,7 @@ import type {
   BotSummary,
   ChannelStatus,
   PersonaSummary,
+  ReloadResult,
   ResolveUnknownResult,
   SessionSummary,
   StatusResponse,
@@ -38,6 +39,7 @@ export interface ControlServiceOptions {
   state: StateStore;
   gateway: Gateway;
   channelManager?: ChannelManager;
+  reload?: () => Promise<ReloadResult>;
   startedAt?: string;
 }
 
@@ -46,13 +48,14 @@ export interface ControlServiceOptions {
  * HTTP 与未来的 Web 传输共用这一组只读方法。
  */
 export class ControlService {
-  readonly #config: PiImConfig;
-  readonly #personas: ReadonlyMap<string, PersonaPreset>;
-  readonly #credentials: ResolvedCredentials;
+  #config: PiImConfig;
+  #personas: ReadonlyMap<string, PersonaPreset>;
+  #credentials: ResolvedCredentials;
   readonly #state: StateStore;
   readonly #gateway: Gateway;
   readonly #channelManager: ChannelManager | undefined;
   readonly #startedAt: string;
+  readonly #reload: (() => Promise<ReloadResult>) | undefined;
 
   constructor(options: ControlServiceOptions) {
     this.#config = options.config;
@@ -62,11 +65,37 @@ export class ControlService {
     this.#gateway = options.gateway;
     this.#channelManager = options.channelManager;
     this.#startedAt = options.startedAt ?? new Date().toISOString();
+    this.#reload = options.reload;
+  }
+
+  replaceSnapshot(
+    config: PiImConfig,
+    personas: ReadonlyMap<string, PersonaPreset>,
+    credentials: ResolvedCredentials,
+  ): void {
+    const existingBots = new Set(this.#config.bots.map((bot) => bot.id));
+    const addedBots = config.bots.filter((bot) => !existingBots.has(bot.id));
+    this.#config = { ...this.#config, bots: [...this.#config.bots, ...addedBots] };
+    const mergedPersonas = new Map(this.#personas);
+    for (const [id, persona] of personas) {
+      if (!mergedPersonas.has(id)) mergedPersonas.set(id, persona);
+    }
+    this.#personas = mergedPersonas;
+    const mergedCredentials = { ...this.#credentials };
+    for (const bot of addedBots) {
+      const credential = credentials[bot.credentialRef];
+      if (credential !== undefined) mergedCredentials[bot.credentialRef] = credential;
+    }
+    this.#credentials = mergedCredentials;
+  }
+
+  async reload(): Promise<ReloadResult> {
+    if (this.#reload === undefined) throw new ControlError(409, "控制服务不支持运行期重载");
+    return this.#reload();
   }
 
   status(): StatusResponse {
     const counts = {} as Record<TurnState, number>;
-
     for (const state of TURN_STATES) {
       counts[state] = this.#state.turns.countByState(state);
     }
@@ -146,6 +175,10 @@ export class ControlService {
       ...(binding.threadId === undefined ? {} : { threadId: binding.threadId }),
       personaId: binding.personaId,
       sessionFile: binding.sessionFile,
+      workspace:
+        this.#state.workspaces.findByTargetKey(binding.targetKey)?.workspace ??
+        this.#config.bots.find((bot) => bot.id === binding.botId)?.workspace ??
+        "",
       createdAt: binding.createdAt,
       updatedAt: binding.updatedAt,
     }));

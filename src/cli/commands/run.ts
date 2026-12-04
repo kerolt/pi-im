@@ -4,6 +4,7 @@ import { startAgentRuntime } from "../setup.js";
 
 export interface RunCommandOptions {
   agentDir?: string;
+  dataDir?: string;
   json: boolean;
   io: CliIo;
 }
@@ -12,6 +13,7 @@ export interface RunCommandOptions {
 export async function runCommand(options: RunCommandOptions): Promise<void> {
   const runtime = await startAgentRuntime({
     ...(options.agentDir === undefined ? {} : { agentDir: options.agentDir }),
+    ...(options.dataDir === undefined ? {} : { dataDir: options.dataDir }),
     channelRegistry: defaultChannelRegistry,
   });
 

@@ -48,7 +48,7 @@ export async function loadPiImConfigMigrating(path: string): Promise<ConfigLoadR
     throw versionTooHighError(version, path);
   }
 
-  return withImDirLock(dirname(path), async () => {
+  return withDataDirLock(dirname(path), async () => {
     // 拿到锁后重新读取，避免其他进程刚完成迁移时重复备份。
     const currentRaw = await readFile(path);
     const currentText = currentRaw.toString("utf8");
@@ -105,24 +105,40 @@ export async function readPiImConfigOrDefault(path: string): Promise<PiImConfig>
   }
 }
 
-/** 当前异步调用链已持有的配置锁目录。 */
+/** 读取现有定义并在内存中解析旧版本，供等待用户确认的操作使用。 */
+export async function previewPiImConfig(path: string): Promise<PiImConfig> {
+  let text: string;
+  try {
+    text = await readFile(path, "utf8");
+  } catch (error) {
+    if (isMissingPath(error)) {
+      return defaultPiImConfig();
+    }
+    throw error;
+  }
+
+  const { data } = migrateConfigData(parseJsonText(text, path), path);
+  return parseConfigValue(data, path);
+}
+
+/** 当前异步调用链已持有的数据目录锁。 */
 const heldLocks = new AsyncLocalStorage<ReadonlySet<string>>();
 
-/** 串行化同一 im 目录的配置修改。进程异常退出后，锁可在过期后回收。 */
-export async function withImDirLock<T>(imDir: string, work: () => Promise<T>): Promise<T> {
+/** 串行化同一数据目录的配置修改。进程异常退出后，锁可在过期后回收。 */
+export async function withDataDirLock<T>(dataDir: string, work: () => Promise<T>): Promise<T> {
   // 只有同一调用链的嵌套才能跳过锁；并发调用必须各自排队。
-  if (heldLocks.getStore()?.has(imDir) === true) {
+  if (heldLocks.getStore()?.has(dataDir) === true) {
     return work();
   }
 
-  await mkdir(imDir, { recursive: true, mode: 0o700 });
+  await mkdir(dataDir, { recursive: true, mode: 0o700 });
 
-  const release = await lock(imDir, {
-    lockfilePath: join(imDir, ".config.lock"),
+  const release = await lock(dataDir, {
+    lockfilePath: join(dataDir, ".config.lock"),
     retries: { retries: 6, minTimeout: 50, maxTimeout: 1000 },
   });
   const acquired = new Set(heldLocks.getStore() ?? []);
-  acquired.add(imDir);
+  acquired.add(dataDir);
 
   try {
     return await heldLocks.run(acquired, work);

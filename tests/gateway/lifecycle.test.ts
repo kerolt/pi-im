@@ -122,7 +122,7 @@ describe("网关接收与调度时机", () => {
 describe("运行生命周期", () => {
   it("启动时恢复排队任务，停止后关闭 Socket 与数据库", async () => {
     fixture = await createCliFixture();
-    const statePath = join(fixture.paths.imDir, "state.db");
+    const statePath = join(fixture.paths.dataDir, "state.db");
     const message = inbound({
       eventId: "evt_lifecycle",
       blocks: [{ kind: "text", text: "生命周期消息" }],

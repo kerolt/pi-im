@@ -154,7 +154,7 @@ botId + channel + tenantOrDomain + chatId + threadId
 人格文件位于：
 
 ```text
-~/.pi/agent/im/personas/*.md
+<dataDir>/personas/*.md
 ```
 
 文件使用 Markdown Frontmatter 保存 ID、名称和说明，正文是人格系统提示。
@@ -174,14 +174,16 @@ botId + channel + tenantOrDomain + chatId + threadId
 
 ## 持久化
 
+`agentDir` 是 Pi 的共享目录，由 `PI_CODING_AGENT_DIR` 与 `--agent-dir` 控制。`dataDir` 是 pi-im 自己的数据目录，默认 `<agentDir>/im`，由 `PI_IM_DATA_DIR` 与全局 `--data-dir` 控制。运行时由启动层把 `<dataDir>/sessions` 显式传给 `PiRuntime`。
+
 | 数据 | 位置 |
 |---|---|
-| 普通配置 | `~/.pi/agent/im/config.json` |
-| 机器人凭据 | `~/.pi/agent/im/credentials.json`，权限 `0600` |
-| 人格文件 | `~/.pi/agent/im/personas/` |
-| 网关状态 | `~/.pi/agent/im/state.db` |
-| Pi 会话 | `~/.pi/agent/im/sessions/` |
-| 控制接口 | `~/.pi/agent/im/control.sock` |
+| 普通配置 | `<dataDir>/config.json` |
+| 机器人凭据 | `<dataDir>/credentials.json`，权限 `0600` |
+| 人格文件 | `<dataDir>/personas/` |
+| 网关状态 | `<dataDir>/state.db` |
+| Pi 会话 | `<dataDir>/sessions/` |
+| 控制接口 | `<dataDir>/control.sock` |
 
 SQLite 保存会话绑定、入站事件、任务队列、交互请求、投递回执和人格快照。Bot 配置以 JSON 文件为权威来源，数据库通过 botId 引用。
 
@@ -217,6 +219,12 @@ CLI 通过 Unix Domain Socket 发送 HTTP/JSON 请求。Socket 只允许当前�
 控制接口提供服务状态、Bot、人格、会话和主动投递操作。请求与响应使用 TypeBox Schema 校验，资源路径使用 `/v1` 前缀。
 
 未来 Web 模块在网关进程内复用控制应用服务，通过 REST/JSON 处理命令，通过 SSE 推送状态和事件。
+
+## 工作区与运行期接入
+
+工作区覆盖保存在 SQLite 的 `target_workspaces` 表中。Bot 默认工作区来自 `PI_IM_WORKSPACE` 或 `$HOME/.pi/im`。`/workspace <绝对路径或 ~/路径>` 只允许管理员执行，`/workspace default` 清除覆盖，`/new` 和 `session unbind` 同时清除会话覆盖。
+
+`POST /v1/reload` 由控制服务按顺序读取新配置，加入新人格和新 Bot，并调用渠道管理器连接新 Bot。扫码 onboarding 完成后，CLI 会调用这个接口。
 
 ## 构建与运行
 

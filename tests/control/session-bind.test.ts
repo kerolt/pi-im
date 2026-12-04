@@ -23,7 +23,10 @@ const TENANT = "tenant-100";
 beforeEach(async () => {
   fixture = await createCliFixture();
   runtime = await startAgentRuntime({ agentDir: fixture.agentDir });
-  runtimeSessions = await PiRuntime.create({ agentDir: fixture.agentDir });
+  runtimeSessions = await PiRuntime.create({
+    agentDir: fixture.agentDir,
+    sessionDir: join(fixture.paths.dataDir, "sessions"),
+  });
 });
 
 afterEach(async () => {
@@ -221,6 +224,33 @@ describe("session unbind", () => {
         tenantOrDomain: TENANT,
       }),
     ).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("解绑同时删除工作区覆盖", async () => {
+    const sessionFile = await newSessionFile("manual-unbind-workspace");
+    const summary = await bind("oc_unbind_workspace", sessionFile);
+    const override = join(fixture.root, "unbind-workspace");
+
+    await mkdir(override, { recursive: true });
+    runtime.state.workspaces.upsert(summary.targetKey, override);
+
+    const removed = await post<SessionBindingSummary>("/v1/sessions/unbind", {
+      botId: "support-bot",
+      chatId: "oc_unbind_workspace",
+      tenantOrDomain: TENANT,
+    });
+
+    // 摘要里的工作区是解绑前的生效值。
+    expect(removed.workspace).toBe(override);
+    expect(runtime.state.workspaces.findByTargetKey(summary.targetKey)).toBeUndefined();
+  });
+
+  it("绑定摘要带上生效工作区与 Bot 默认值", async () => {
+    const sessionFile = await newSessionFile("manual-bind-workspace");
+    const summary = await bind("oc_bind_workspace", sessionFile);
+    const config = await loadPiImConfig(fixture.paths.configPath);
+
+    expect(summary.workspace).toBe(config.bots[0]?.workspace);
   });
 
   it("绑定变更不影响其他聊天的句柄与绑定", async () => {

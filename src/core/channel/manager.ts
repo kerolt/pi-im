@@ -36,11 +36,17 @@ export interface ChannelRuntimeStatus {
  */
 export class ChannelManager {
   readonly #options: ChannelManagerOptions;
+  readonly #bots = new Map<string, Bot>();
+  #credentials: ResolvedCredentials;
+  readonly #registry: ReadonlyMap<string, ChannelAdapterFactory>;
   readonly #adapters = new Map<string, ChannelAdapter>();
   #started = false;
 
   constructor(options: ChannelManagerOptions) {
     this.#options = options;
+    this.#credentials = options.credentials;
+    this.#registry = options.registry;
+    for (const bot of options.bots) this.#bots.set(bot.id, bot);
   }
 
   get size(): number {
@@ -59,17 +65,17 @@ export class ChannelManager {
     this.#started = true;
 
     try {
-      for (const bot of this.#options.bots) {
+      for (const bot of this.#bots.values()) {
         if (!bot.enabled) {
           continue;
         }
 
-        const factory = this.#options.registry.get(bot.channel);
+        const factory = this.#registry.get(bot.channel);
         if (factory === undefined) {
           continue;
         }
 
-        const credentials = this.#options.credentials[bot.credentialRef];
+        const credentials = this.#credentials[bot.credentialRef];
         if (credentials === undefined) {
           throw new ChannelError(`Bot ${bot.id} 缺少凭据：${bot.credentialRef}`);
         }
@@ -183,7 +189,7 @@ export class ChannelManager {
   }
 
   #requireBot(botId: string): Bot {
-    const bot = this.#options.bots.find((candidate) => candidate.id === botId);
+    const bot = this.#bots.get(botId);
 
     if (bot === undefined) {
       throw new ChannelError(`Bot 不存在：${botId}`, { kind: "not_found" });
@@ -197,7 +203,7 @@ export class ChannelManager {
   }
 
   #requireFactory(bot: Bot): ChannelAdapterFactory {
-    const factory = this.#options.registry.get(bot.channel);
+    const factory = this.#registry.get(bot.channel);
 
     if (factory === undefined) {
       throw new ChannelError(`Bot ${bot.id} 的渠道未注册：${bot.channel}`, { kind: "conflict" });
@@ -207,13 +213,22 @@ export class ChannelManager {
   }
 
   #requireCredentials(bot: Bot): ChannelCredentials {
-    const credentials = this.#options.credentials[bot.credentialRef];
+    const credentials = this.#credentials[bot.credentialRef];
 
     if (credentials === undefined) {
       throw new ChannelError(`Bot ${bot.id} 缺少凭据：${bot.credentialRef}`, { kind: "conflict" });
     }
 
     return credentials;
+  }
+
+  hasBot(id: string): boolean {
+    return this.#bots.has(id);
+  }
+
+  addBot(bot: Bot, credentials: ChannelCredentials): void {
+    this.#bots.set(bot.id, bot);
+    this.#credentials = { ...this.#credentials, [bot.credentialRef]: credentials };
   }
 
   statuses(): ChannelRuntimeStatus[] {

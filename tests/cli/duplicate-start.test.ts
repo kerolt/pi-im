@@ -29,7 +29,7 @@ describe("同一 agent directory 的重复启动", () => {
     });
     const targetKey = deliveryTargetKey(message.target);
 
-    const state = StateStore.open({ path: join(fixture.paths.imDir, "state.db") });
+    const state = StateStore.open({ path: join(fixture.paths.dataDir, "state.db") });
     state.transaction(() => {
       state.inboundEvents.insert({
         botId: message.target.botId,
@@ -53,7 +53,7 @@ describe("同一 agent directory 的重复启动", () => {
     );
 
     // 第二个进程没有恢复队列：任务仍是 queued。
-    const reopened = StateStore.open({ path: join(fixture.paths.imDir, "state.db") });
+    const reopened = StateStore.open({ path: join(fixture.paths.dataDir, "state.db") });
     expect(reopened.turns.find("turn_second_start")?.state).toBe("queued");
     expect(reopened.bindings.list()).toEqual([]);
     reopened.close();

@@ -25,9 +25,13 @@ export interface SessionBindingSummary {
   threadId?: string;
   personaId: string;
   sessionFile: string;
+  workspace?: string;
 }
 
-export function bindingSummary(binding: SessionBinding): SessionBindingSummary {
+export function bindingSummary(
+  binding: SessionBinding,
+  workspace: string | undefined,
+): SessionBindingSummary {
   return {
     targetKey: binding.targetKey,
     botId: binding.botId,
@@ -35,5 +39,6 @@ export function bindingSummary(binding: SessionBinding): SessionBindingSummary {
     ...(binding.threadId === undefined ? {} : { threadId: binding.threadId }),
     personaId: binding.personaId,
     sessionFile: binding.sessionFile,
+    ...(workspace === undefined ? {} : { workspace }),
   };
 }

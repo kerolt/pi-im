@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   assertOwnedOrAbsent,
-  assertUnitMatchesDataDir,
+  assertUnitMatchesAgentDir,
   parseJournalJson,
 } from "../../src/cli/systemd/service.js";
 import { classifyUnit, parseShowOutput } from "../../src/cli/systemd/systemctl.js";
@@ -56,6 +56,7 @@ describe("单元生成", () => {
     expect(content).toContain(`${OWNERSHIP_MARKER}`);
     expect(content).toContain("WorkingDirectory=/home/tester");
     expect(content).toContain('Environment="PI_CODING_AGENT_DIR=/home/tester/.pi/agent"');
+    expect(content).toContain("UnsetEnvironment=PI_IM_DATA_DIR");
     expect(content).toContain("ExecStart=/usr/bin/node /opt/pi-im/dist/cli/index.js run");
     expect(content).toContain("Restart=on-failure");
     expect(content).toContain("RestartSec=5");
@@ -107,7 +108,7 @@ describe("单元生成", () => {
 
     expect(unitUsesAgentDirectory(content, agentDir)).toBe(true);
     expect(unitUsesAgentDirectory(content, "/home/tester/agent")).toBe(false);
-    expect(() => assertUnitMatchesDataDir(content, join(agentDir, "im"))).not.toThrow();
+    expect(() => assertUnitMatchesAgentDir(content, agentDir)).not.toThrow();
   });
 
   it("生成的单元通过 systemd-analyze --user verify", async () => {
@@ -187,9 +188,9 @@ describe("单元生成", () => {
       cliEntry: "/opt/pi-im/dist/cli/index.js",
     });
 
-    expect(() => assertUnitMatchesDataDir(content, "/home/tester/agent/im")).not.toThrow();
-    expect(() => assertUnitMatchesDataDir(content, "/home/other/agent/im")).toThrow(
-      "数据目录与单元不一致",
+    expect(() => assertUnitMatchesAgentDir(content, "/home/tester/agent")).not.toThrow();
+    expect(() => assertUnitMatchesAgentDir(content, "/home/other/agent")).toThrow(
+      "Pi 共享目录与单元不一致",
     );
   });
 });

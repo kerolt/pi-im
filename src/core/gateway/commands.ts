@@ -1,4 +1,7 @@
+import { stat } from "node:fs/promises";
+import { resolveWorkspacePath } from "../config/paths.js";
 import type { PiImConfig } from "../config/schema.js";
+import { isMissingPath } from "../config/store.js";
 import type { InboundMessage } from "../contracts/message.js";
 import { deliveryTargetKey } from "../contracts/target.js";
 import type { Bot, ModelRef } from "../domain/bot.js";
@@ -18,6 +21,7 @@ export const COMMAND_NAMES = [
   "/compact",
   "/preset",
   "/model",
+  "/workspace",
   "/history",
 ] as const;
 
@@ -29,7 +33,7 @@ export const COMMAND_ALIASES = { "/persona": "/preset" } as const;
 export type CommandAlias = keyof typeof COMMAND_ALIASES;
 
 /** 必须立即执行、不能排在运行中回合之后的命令。 */
-const IMMEDIATE_COMMANDS: readonly CommandName[] = ["/stop", "/steer"];
+const IMMEDIATE_COMMANDS: readonly CommandName[] = ["/stop", "/steer", "/workspace"];
 
 export interface CommandServices {
   state: StateStore;
@@ -52,8 +56,9 @@ export interface CommandServices {
    * `model` 为 undefined 时清除默认模型。
    */
   switchModel: (botId: string, model: ModelRef | undefined) => Promise<Bot>;
+  deleteWorkspace: (targetKey: string) => void;
+  setWorkspace: (targetKey: string, workspace: string) => Promise<void>;
 }
-
 /** 模型目录快照，全部为 `provider/id` 形式的真实模型定义。 */
 export interface ModelCatalog {
   /** 本机可用的模型；没有配置凭据时列出已注册模型。 */
@@ -138,6 +143,8 @@ export async function executeCommand(
       return presetText(services, bot, message);
     case "/model":
       return modelText(services, bot, message, targetKey);
+    case "/workspace":
+      return workspaceText(services, bot, message, targetKey);
     case "/history":
       return historyText(services, bot, message, targetKey);
     default:
@@ -156,6 +163,8 @@ function helpText(): string {
     "/compact — 压缩当前会话上下文",
     "/preset [id] — 查看默认人格；带 id 时切换（别名 /persona，仅管理员）",
     "/model [provider/id|default] — 查看当前与默认模型；切换默认模型（仅管理员）",
+    "/workspace <绝对路径或 ~/路径> — 切换当前聊天工作区（仅管理员）",
+    "/workspace default — 回到 Bot 默认工作区",
     "/history [1-30] — 查看当前会话最近消息，默认 10 条",
   ];
 
@@ -169,6 +178,7 @@ function statusText(services: CommandServices, bot: Bot, message: InboundMessage
   const counts = TURN_STATES.map(
     (state) => `${state} ${services.state.turns.countByState(state)}`,
   ).join("，");
+  const workspace = services.state.workspaces.findByTargetKey(targetKey);
 
   return [
     `Bot：${bot.id}（${bot.channel}）`,
@@ -176,6 +186,8 @@ function statusText(services: CommandServices, bot: Bot, message: InboundMessage
     `会话：${binding === undefined ? "未建立" : handle === undefined ? "已绑定未加载" : "已加载"}`,
     `状态：${handle?.isBusy === true ? "正在执行" : "空闲"}`,
     `模型：${handle?.model === undefined ? "Pi 默认" : `${handle.model.provider}/${handle.model.id}`}`,
+    `工作区：${workspace?.workspace ?? bot.workspace}`,
+    `工作区来源：${workspace === undefined ? "Bot 默认" : "聊天覆盖"}`,
     `队列：${counts}`,
   ].join("\n");
 }
@@ -195,6 +207,7 @@ function newSessionText(services: CommandServices, targetKey: string): string {
     return `队列中还有 ${queued} 条待处理消息，暂不新建会话。`;
   }
 
+  services.deleteWorkspace(targetKey);
   const dropped = services.router.drop(targetKey);
 
   return dropped
@@ -527,6 +540,89 @@ const HISTORY_CONTENT_LIMIT = 200;
 const HISTORY_DEFAULT_LIMIT = 10;
 const HISTORY_MAX_LIMIT = 30;
 const HISTORY_USAGE = `用法：/history [1-${HISTORY_MAX_LIMIT}]，默认 ${HISTORY_DEFAULT_LIMIT} 条`;
+
+const WORKSPACE_MAX_LENGTH = 4096;
+const WORKSPACE_USAGE = "用法：/workspace <绝对路径或 ~/路径>，/workspace default";
+
+async function workspaceText(
+  services: CommandServices,
+  bot: Bot,
+  message: InboundMessage,
+  targetKey: string,
+): Promise<string> {
+  const argument = commandArgs(message);
+  const override = services.state.workspaces.findByTargetKey(targetKey);
+
+  if (argument === "") {
+    return [
+      `当前工作区：${override?.workspace ?? bot.workspace}`,
+      `来源：${override === undefined ? "Bot 默认" : "聊天覆盖"}`,
+      `Bot 默认工作区：${bot.workspace}`,
+      WORKSPACE_USAGE,
+    ].join("\n");
+  }
+
+  if (!bot.access.admins.includes(message.sender.id)) {
+    return "只有管理员可以切换工作区。";
+  }
+
+  const busy = busyText(services, targetKey);
+
+  if (argument === "default") {
+    if (busy !== undefined) return busy;
+
+    services.deleteWorkspace(targetKey);
+    services.router.evict(targetKey);
+
+    return "已恢复 Bot 默认工作区。下一条消息将按默认工作区打开当前会话文件。";
+  }
+
+  if (argument.length > WORKSPACE_MAX_LENGTH) {
+    return `工作区路径长度不能超过 ${WORKSPACE_MAX_LENGTH}。`;
+  }
+
+  if (!argument.startsWith("/") && !argument.startsWith("~/")) {
+    return "工作区必须是绝对路径或 ~/ 开头的路径。";
+  }
+
+  const workspace = resolveWorkspacePath(argument);
+  const directory = await isDirectory(workspace);
+
+  if (!directory) {
+    return `工作区必须是已存在的目录：${workspace}`;
+  }
+
+  if (busy !== undefined) return busy;
+
+  await services.setWorkspace(targetKey, workspace);
+  services.router.evict(targetKey);
+
+  return `已切换工作区：${workspace}。下一条消息将按新工作区打开当前会话文件。`;
+}
+
+/** 会话忙碌或队列非空时返回拒绝原因。 */
+function busyText(services: CommandServices, targetKey: string): string | undefined {
+  const handle = services.router.getHandle(targetKey);
+  const queued = services.state.turns
+    .listByTarget(targetKey)
+    .filter((turn) => turn.state === "queued").length;
+  const running = runningTurnId(services, targetKey) !== undefined;
+
+  return handle?.isBusy === true || running || queued > 0
+    ? "当前会话正在执行或队列中有消息，暂时无法切换工作区。"
+    : undefined;
+}
+
+/** 检查路径存在且为目录；路径缺失按不存在处理。 */
+async function isDirectory(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isDirectory();
+  } catch (error) {
+    if (isMissingPath(error)) return false;
+
+    throw error;
+  }
+}
 
 /** 查看当前会话最近的消息，不调用模型。 */
 async function historyText(

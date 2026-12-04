@@ -148,6 +148,19 @@ export const MIGRATIONS: readonly Migration[] = [
       `,
     ],
   },
+  {
+    version: 6,
+    name: "target_workspaces",
+    statements: [
+      `
+        CREATE TABLE target_workspaces (
+          target_key TEXT PRIMARY KEY,
+          workspace TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        ) STRICT
+      `,
+    ],
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS.reduce(

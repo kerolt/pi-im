@@ -176,6 +176,12 @@ export class ControlServer {
     }
 
     if (method === "POST") {
+      if (path === "/v1/reload") {
+        const raw = await readBody(request);
+        if (raw.trim() !== "") throw new ControlError(400, "reload 不接受请求体");
+        return service.reload();
+      }
+
       if (path === "/v1/send") {
         const raw = await readBody(request);
         const body = parseSendBody(parseBodyValue(raw));

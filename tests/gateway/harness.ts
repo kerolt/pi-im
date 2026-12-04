@@ -153,7 +153,10 @@ export async function createGatewayTestEnv(
   const credentials: ResolvedCredentials = Object.fromEntries(
     bots.map((bot) => [bot.credentialRef, { appId: "test-app", appSecret: "test-secret" }]),
   );
-  const runtime = await PiRuntime.create({ agentDir });
+  const runtime = await PiRuntime.create({
+    agentDir,
+    sessionDir: join(paths.dataDir, "sessions"),
+  });
   const state = StateStore.open({ path: statePath });
 
   return {

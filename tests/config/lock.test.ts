@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { withImDirLock } from "../../src/core/config/store.js";
+import { withDataDirLock } from "../../src/core/config/store.js";
 
 let root: string;
 
@@ -27,9 +27,9 @@ describe("配置锁", () => {
     };
 
     await Promise.all([
-      withImDirLock(root, work),
-      withImDirLock(root, work),
-      withImDirLock(root, work),
+      withDataDirLock(root, work),
+      withDataDirLock(root, work),
+      withDataDirLock(root, work),
     ]);
 
     expect(maxActive).toBe(1);
@@ -38,10 +38,10 @@ describe("配置锁", () => {
   it("同一调用链的嵌套不会死锁", async () => {
     const order: string[] = [];
 
-    await withImDirLock(root, async () => {
+    await withDataDirLock(root, async () => {
       order.push("outer-start");
 
-      await withImDirLock(root, async () => {
+      await withDataDirLock(root, async () => {
         order.push("inner");
       });
 
@@ -63,7 +63,7 @@ describe("配置锁", () => {
       active -= 1;
     };
 
-    await Promise.all([withImDirLock(root, work), withImDirLock(other, work)]);
+    await Promise.all([withDataDirLock(root, work), withDataDirLock(other, work)]);
 
     expect(maxActive).toBe(2);
   });

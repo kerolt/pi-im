@@ -71,7 +71,7 @@ export async function runDoctor(paths: PiImPaths): Promise<DoctorReport> {
       return "全部 Bot 的凭据引用存在";
     }),
     await runCheck("database", async () => {
-      const store = StateStore.open({ path: join(paths.imDir, "state.db") });
+      const store = StateStore.open({ path: join(paths.dataDir, "state.db") });
 
       try {
         const info = store.info();
@@ -82,7 +82,10 @@ export async function runDoctor(paths: PiImPaths): Promise<DoctorReport> {
       }
     }),
     await runCheck("pi-runtime", async () => {
-      const runtime = await PiRuntime.create({ agentDir: paths.agentDir });
+      const runtime = await PiRuntime.create({
+        agentDir: paths.agentDir,
+        sessionDir: join(paths.dataDir, "sessions"),
+      });
       const models = runtime.modelRuntime.getModels().length;
 
       if (models === 0) {

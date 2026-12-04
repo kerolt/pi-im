@@ -1,3 +1,5 @@
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { RuntimeError } from "../../src/core/runtime/errors.js";
 import { PiRuntime } from "../../src/core/runtime/runtime.js";
@@ -11,7 +13,7 @@ let handles: SessionHandle[];
 
 beforeEach(async () => {
   env = await createRuntimeEnv();
-  runtime = await PiRuntime.create({ agentDir: env.agentDir });
+  runtime = await PiRuntime.create({ agentDir: env.agentDir, sessionDir: env.sessionDir });
   handles = [];
 });
 
@@ -95,5 +97,39 @@ describe("PiRuntime", () => {
     expect(handle.sessionFile?.startsWith(`${env.agentDir}/custom-sessions`)).toBe(true);
 
     handle.dispose();
+  });
+
+  it("恢复会话时按传入工作区重新打开，保留同一个会话文件", async () => {
+    const other = join(env.root, "other-workspace");
+
+    await mkdir(other, { recursive: true });
+
+    const created = await openSession();
+    created.session.sessionManager.appendMessage({
+      role: "user",
+      content: [{ type: "text", text: "旧会话内容" }],
+      timestamp: Date.now(),
+    });
+
+    const sessionFile = created.sessionFile;
+
+    if (sessionFile === undefined) {
+      throw new Error("会话文件未生成");
+    }
+
+    expect(created.session.sessionManager.getCwd()).toBe(env.workspace);
+
+    const reopened = await runtime.openSession({
+      bot: botFor(env.workspace),
+      targetKey,
+      persona,
+      sessionFile,
+      cwd: other,
+    });
+
+    handles.push(reopened);
+
+    expect(reopened.sessionFile).toBe(sessionFile);
+    expect(reopened.session.sessionManager.getCwd()).toBe(other);
   });
 });

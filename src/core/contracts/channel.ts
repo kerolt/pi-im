@@ -124,6 +124,27 @@ export interface ChannelAdapter {
   probe?(): Promise<ChannelProbeResult>;
 }
 
+export interface ChannelOnboardingOptions {
+  signal: AbortSignal;
+  onQRCodeReady(info: { url: string; expireIn: number }): void;
+  onStatusChange(info: { status: string; interval?: number }): void;
+}
+
+export interface ChannelOnboardingResult {
+  credentials: ChannelCredentials;
+  scanUserOpenId: string;
+  tenantBrand: string;
+  suggestedBotId: string;
+}
+
+/** 渠道注册入口与终端展示信息。 */
+export interface ChannelOnboarding {
+  readonly channel: string;
+  readonly label: string;
+  readonly connectionHint?: string;
+  register(options: ChannelOnboardingOptions): Promise<ChannelOnboardingResult>;
+}
+
 /** 静态渠道注册表中的工厂。 */
 export interface ChannelAdapterFactory {
   readonly channel: string;

@@ -109,9 +109,9 @@ tests/
 
 | 数据 | 路径 |
 |---|---|
-| 普通配置 | `<agentDir>/im/config.json` |
-| 机器人凭据 | `<agentDir>/im/credentials.json`，权限 `0600` |
-| 人格文件 | `<agentDir>/im/personas/*.md` |
+| 普通配置 | `<dataDir>/config.json` |
+| 机器人凭据 | `<dataDir>/credentials.json`，权限 `0600` |
+| 人格文件 | `<dataDir>/personas/*.md` |
 
 `config.json` 包含 `schemaVersion`（当前为 `1`）、`runtime.maxConcurrentTurns`（1 到 64，默认 4）和 `bots` 数组。加载时校验 JSON 语法、Schema 与重复的 Bot ID，任一失败直接抛出 `ConfigError`。
 
@@ -132,7 +132,7 @@ Frontmatter 保存 `id`、`name` 和可选的 `description`，正文是人格系
 
 ## 状态库
 
-状态库位于 `<agentDir>/im/state.db`，使用 Node.js 内置 `node:sqlite`，不引入额外 SQLite 依赖。JSON 配置与 Markdown 人格是权威来源，数据库只保存运行状态与人格快照。
+状态库位于 `<dataDir>/state.db`，使用 Node.js 内置 `node:sqlite`，不引入额外 SQLite 依赖。JSON 配置与 Markdown 人格是权威来源，数据库只保存运行状态与人格快照。
 
 连接使用 `WAL` 日志模式、外键约束和 `busy_timeout`（默认 5000 毫秒）。迁移记录在 `schema_migrations`，每个版本在独立事务中执行，重复打开不会重复应用。迁移 2 为 `turns` 建立部分唯一索引，保证每个 `target_key` 最多只有一条 `running` 记录。打开时会校验已应用版本：未知版本、高于程序支持的版本和不连续的版本直接报错，并同时给出数据库版本与程序支持版本。
 
@@ -154,7 +154,7 @@ Frontmatter 保存 `id`、`name` 和可选的 `description`，正文是人格系
 
 运行时直接使用 `@earendil-works/pi-coding-agent` 1.7.0。`PiRuntime` 在整个进程内共享一个 `ModelRuntime`，每个聊天通过 `openSession()` 创建独立的 `AgentSession`。
 
-会话文件保存在 `<agentDir>/im/sessions`：新建时由 `SessionManager` 生成文件，恢复时传入 `sessionFile` 重新打开同一会话。Bot 的 `model` 省略时使用 Pi 默认模型，指定时按 `provider` 与 `id` 解析，模型不可用直接报错；该配置只作为新会话的默认模型，恢复会话时使用会话内保存的模型。
+会话文件保存在 `<dataDir>/sessions`：新建时由 `SessionManager` 生成文件，恢复时传入 `sessionFile` 重新打开同一会话。Bot 的 `model` 省略时使用 Pi 默认模型，指定时按 `provider` 与 `id` 解析，模型不可用直接报错；该配置只作为新会话的默认模型，恢复会话时使用会话内保存的模型。
 
 资源加载通过 `DefaultResourceLoader` 完成：
 
@@ -188,7 +188,7 @@ Frontmatter 保存 `id`、`name` 和可选的 `description`，正文是人格系
 
 `ChannelManager` 按静态工厂和启用的 Bot 创建渠道适配器，传递 Bot、凭据、入站回调与交互回调，汇总真实连接状态，并在停止时逆序关闭所有适配器。CLI composition 注册飞书工厂；测试与无渠道场景可以使用空注册表。
 
-飞书适配器使用官方 `@larksuiteoapi/node-sdk` 1.77.0 的 `createLarkChannel()`：凭据字段为 `appId` 与 `appSecret`，关闭 SDK 会话队列，策略接收全部消息，并启用原始事件；`outbound.retry.maxAttempts` 设为 1，遵守结果未知时不重发。入站使用 SDK 标准化结果，覆盖文本、图片、文件、@、话题、回复与命令；聊天附件通过 `im.v1.messageResource.get` 以入站消息 ID 与 fileKey 读取，写入 `<agentDir>/im/media/<botId>`（目录 `0700`、文件 `0600`），媒体类型通过 `file-type` 识别，文件名只使用经过处理的平台输入。群聊回复会通过真实 API 读取被回复消息，确认发送者为当前 Bot；无法确认时仍会检查 @机器人，同时 @ 与引用其他成员时识别为 `mention`。出站支持 Markdown、图片、文件与流式卡片；部分成功时返回 `unknown` 回执并保留已发出的平台消息 ID。
+飞书适配器使用官方 `@larksuiteoapi/node-sdk` 1.77.0 的 `createLarkChannel()`：凭据字段为 `appId` 与 `appSecret`，关闭 SDK 会话队列，策略接收全部消息，并启用原始事件；`outbound.retry.maxAttempts` 设为 1，遵守结果未知时不重发。入站使用 SDK 标准化结果，覆盖文本、图片、文件、@、话题、回复与命令；聊天附件通过 `im.v1.messageResource.get` 以入站消息 ID 与 fileKey 读取，写入 `<dataDir>/media/<botId>`（目录 `0700`、文件 `0600`），媒体类型通过 `file-type` 识别，文件名只使用经过处理的平台输入。群聊回复会通过真实 API 读取被回复消息，确认发送者为当前 Bot；无法确认时仍会检查 @机器人，同时 @ 与引用其他成员时识别为 `mention`。出站支持 Markdown、图片、文件与流式卡片；部分成功时返回 `unknown` 回执并保留已发出的平台消息 ID。
 
 入站同时保留平台消息 ID（`messageId`）与被引用消息 ID（`replyToMessageId`）。话题回复使用入站消息 ID 作为合法锚点并设置 `replyInThread`，首块与后续内容都留在原话题内；非话题消息只有第一块引用目标消息。
 
@@ -204,7 +204,7 @@ Frontmatter 保存 `id`、`name` 和可选的 `description`，正文是人格系
 
 ## 控制接口与 CLI
 
-控制服务使用 `node:http` 提供 HTTP/JSON over Unix Socket，默认路径为 `<agentDir>/im/control.sock`，创建后权限固定为 `0600`。
+控制服务使用 `node:http` 提供 HTTP/JSON over Unix Socket，默认路径为 `<dataDir>/control.sock`，创建后权限固定为 `0600`。
 
 | 方法 | 路径 | 作用 |
 |---|---|---|
@@ -216,6 +216,7 @@ Frontmatter 保存 `id`、`name` 和可选的 `description`，正文是人格系
 | GET | `/v1/sessions` | 列出会话绑定 |
 | GET | `/v1/turns/unknown` | 列出结果未知的任务 |
 | POST | `/v1/turns/unknown/:id/resolve` | 请求体为 `retry` 或 `discard` |
+| POST | `/v1/reload` | 重读配置、凭据与人格，加入新 Bot 与新人格 |
 
 CLI 使用 Commander.js，包内提供 `pi-im` 命令：
 
@@ -251,15 +252,18 @@ CLI 使用 Commander.js，包内提供 `pi-im` 命令：
 | `/compact` | 压缩当前会话上下文 |
 | `/preset [id]` | 查看默认人格；带 id 时切换（别名 `/persona`，仅管理员） |
 | `/model [provider/id\|default]` | 查看当前会话模型、默认模型与可用模型；切换或清除默认模型（仅管理员） |
+| `/workspace [路径\|default]` | 查看当前工作区；切换或恢复 Bot 默认工作区（仅管理员） |
 | `/history [1-30]` | 查看当前会话最近消息，默认 10 条 |
 
 命令与普通消息一样遵守 Bot 的访问策略：群聊命令必须由渠道确认的 @机器人 或直接回复触发，`InboundTrigger.via` 记录该来源；命令标签本身不算 @。满足条件后，命令由网关直接执行，不进入模型。命令白名单在分发时校验，未授权与未知命令会得到可见提示，且都不会触发模型。未识别的斜杠文本由网关拦截，不会交给 Pi 扩展当终端命令执行。
 
-`/new`、`/compact` 与 `/help`、`/status`、`/preset`、`/model`、`/history` 作为普通回合排队执行，因此会排在已有任务边界上；`/new` 在会话忙碌或队列非空时会拒绝。`/stop` 与 `/steer` 不进入串行队列，立即作用于当前活跃会话；`/stop` 不清除排队消息，`/steer` 在空闲时提示直接发送。命令事件与普通消息共用持久去重，重复事件不会重复执行；命令回复失败只影响投递，不重放控制副作用。
+`/new`、`/compact` 与 `/help`、`/status`、`/preset`、`/model`、`/history` 作为普通回合排队执行，因此会排在已有任务边界上；`/new` 在会话忙碌或队列非空时会拒绝。`/stop`、`/steer` 与 `/workspace` 不进入串行队列，立即作用于当前会话；`/stop` 不清除排队消息，`/steer` 在空闲时提示直接发送。命令事件与普通消息共用持久去重，重复事件不会重复执行；命令回复失败只影响投递，不重放控制副作用。
 
-`/preset` 不带参数返回当前默认人格与可用人格列表，只读，按命令白名单放行。`/preset <id>` 只允许 `access.admins` 中列出的发送者执行，其余人得到“只有管理员可以切换人格”的提示且不会写文件。切换时先在 `withImDirLock` 下读取 `config.json`、替换该 Bot 的 `personaId`、校验并原子写入，写盘成功后才更新内存中的 Bot；人格不存在、与当前默认人格相同时直接提示，不写文件；配置文件缺失或其中没有该 Bot 时命令失败并提示用 `pi-im service restart` 重启服务，不凭内存快照补写。新会话使用新人格，已绑定的会话沿用创建时的人格快照，`/new` 后立即生效。命令别名与规范名都可用于命令白名单。
+`/preset` 不带参数返回当前默认人格与可用人格列表，只读，按命令白名单放行。`/preset <id>` 只允许 `access.admins` 中列出的发送者执行，其余人得到“只有管理员可以切换人格”的提示且不会写文件。切换时先在数据目录锁内读取 `config.json`、替换该 Bot 的 `personaId`、校验并原子写入，写盘成功后才更新内存中的 Bot；人格不存在、与当前默认人格相同时直接提示，不写文件；配置文件缺失或其中没有该 Bot 时命令失败并提示用 `pi-im service restart` 重启服务，不凭内存快照补写。新会话使用新人格，已绑定的会话沿用创建时的人格快照，`/new` 后立即生效。命令别名与规范名都可用于命令白名单。
 
-`/model` 不带参数返回当前会话模型（未建立会话时明确提示）、Bot 默认模型与按 provider 分组的可用模型，每个 provider 最多展示 10 个 ID，超出时注明剩余数量，没有任何可用模型时提示检查 Pi 的 `auth.json` 与 `models.json`。`/model <provider>/<id>` 仅管理员可执行，参数必须是单个 `provider/id`，格式不符只返回用法；模型未注册时返回不可用并附建议列表；与当前默认模型相同时提示无需切换且不写文件。`/model default` 清除 `bot.model`，回到 Pi 默认模型。切换与 `/preset` 共用同一把 `withImDirLock` 与原子写入：先写 `config.json`，成功后更新内存中的 Bot；只影响之后新建的会话，当前会话不发 `/new` 时继续使用原模型。
+`/model` 不带参数返回当前会话模型（未建立会话时明确提示）、Bot 默认模型与按 provider 分组的可用模型，每个 provider 最多展示 10 个 ID，超出时注明剩余数量，没有任何可用模型时提示检查 Pi 的 `auth.json` 与 `models.json`。`/model <provider>/<id>` 仅管理员可执行，参数必须是单个 `provider/id`，格式不符只返回用法；模型未注册时返回不可用并附建议列表；与当前默认模型相同时提示无需切换且不写文件。`/model default` 清除 `bot.model`，回到 Pi 默认模型。切换与 `/preset` 共用同一把数据目录锁与原子写入：先写 `config.json`，成功后更新内存中的 Bot；只影响之后新建的会话，当前会话不发 `/new` 时继续使用原模型。
+
+`/workspace` 不带参数显示当前生效路径、来源（聊天覆盖或 Bot 默认）、Bot 默认路径与用法。`/workspace <绝对路径或 ~/路径>` 仅 `access.admins` 可用，路径必须存在且是目录、长度不超过 4096，写入覆盖后释放该聊天的会话缓存，下一条消息在原会话文件上按新目录打开；`/workspace default` 删除覆盖，回到 `bot.workspace`。会话忙碌或队列非空时拒绝切换，`/new` 与 `session unbind` 同时删除工作区覆盖。
 
 `/history` 显示当前会话最近 10 条消息，`/history <n>` 显示最近 n 条（1 到 30 的整数，越界或非整数只提示用法）。每条包含角色（用户、助手、工具）与本地时间 `HH:MM`；内容超过 200 字时截断并标注“已截断”，工具结果只显示工具名，不输出参数与结果；思考等级、模型变更等非消息记录不会出现，分支按当前分支读取。没有已绑定会话时提示发送消息会自动创建，命令不创建会话，也不调用模型。会话文件损坏等读取失败会让回合失败并输出原因。
 
@@ -293,20 +297,20 @@ Pi 扩展通过 `ctx.ui` 发起的 `select`、`confirm` 与 `input` 请求会变
 
 | 命令 | 作用 |
 |---|---|
-| `pi-im bot add --file <json> [--credentials <json>]` | 新增 Bot |
+| `pi-im bot add [--file <json>] [--workspace <dir>]` | 扫码添加 Bot，或按文件添加 |
 | `pi-im bot update <id> --file <json> [--credentials <json>]` | 用完整定义覆盖 Bot |
 | `pi-im bot remove <id>` | 删除 Bot 配置 |
 | `pi-im persona create --file <md>` | 创建 PersonaPreset |
 | `pi-im persona update <id> --file <md>` | 用完整定义覆盖 PersonaPreset |
 | `pi-im persona remove <id>` | 删除 PersonaPreset |
 
-Bot 输入是完整 Bot JSON，PersonaPreset 输入是 Markdown Frontmatter 文件；两种输入都用现有 TypeBox 校验。`bot update` 要求定义中的 ID 与目标一致；`persona update` 要求 Frontmatter ID 一致。输入文件可以使用任意文件名，写入持久目录时统一按校验后的 ID 命名。
+Bot 输入是完整 Bot JSON，PersonaPreset 输入是 Markdown Frontmatter 文件；两种输入都用现有 TypeBox 校验。`bot update` 要求定义中的 ID 与目标一致；`persona update` 要求 Frontmatter ID 一致。输入文件可以使用任意文件名，写入持久目录时统一按校验后的 ID 命名。文件入口省略 `workspace` 时使用默认工作区，`--workspace` 优先于文件中的取值。
 
-凭据只从独立 JSON 文件读入，不使用命令行参数，不会出现在进程列表或输出中。`--credentials` 文件可以是字段对象，也可以是包含单个引用的 `credentials.json` 结构；未提供时使用 `credentials.json` 中已有的引用。写入后文件保持 `0600`。删除 Bot 只删除配置，保留凭据与历史会话。删除仍被 Bot 引用的人格会被拒绝。
+凭据只从独立 JSON 文件读入，不使用命令行参数，不会出现在进程列表或输出中。`bot update --credentials` 的文件可以是字段对象，也可以是包含单个引用的 `credentials.json` 结构；未提供时使用 `credentials.json` 中已有的引用。`bot add --file` 直接使用 `credentials.json` 中已有的引用，扫码添加会写入新凭据。写入后文件保持 `0600`。删除 Bot 只删除配置，保留凭据与历史会话。删除仍被 Bot 引用的人格会被拒绝。
 
 空目录可以直接完成首次配置。CLI 校验配置后，用同目录的临时文件原子替换目标。多个 CLI 进程通过配置锁串行写入。进程异常退出后，配置锁可在过期时回收。
 
-修改写入持久配置，由下一次 `pi-im run` 加载生效；运行中的进程继续使用启动时的配置快照。`bot list/show` 与 `persona list/show` 优先通过 Unix Socket 查询运行中的进程，只有确认控制服务未运行时才读取磁盘配置，因此首次配置与启动前核验都可以离线完成。
+修改写入持久配置，由下一次 `pi-im run` 加载生效；扫码添加会请求运行中的服务立即加载新 Bot。运行中的进程继续使用启动时的配置快照。`bot list/show` 与 `persona list/show` 优先通过 Unix Socket 查询运行中的进程，只有确认控制服务未运行时才读取磁盘配置，因此首次配置与启动前核验都可以离线完成。
 
 ## 构建
 
@@ -328,5 +332,9 @@ git push origin v0.1.0
 发布认证使用 npm Trusted Publishing：工作流申请 GitHub OIDC 令牌，npm 用它换取短期发布凭证，provenance 自动生成，仓库不需要保存任何发布 token。首次发布前在 npmjs.com 的包设置里添加 GitHub Actions 类型信任发布者：组织或用户 `kerolt`、仓库 `pi-im`、工作流文件名 `publish.yml`，并勾选允许 `npm publish`（新建配置默认只允许 `npm stage publish`）。新建的信任关系需要在两天内完成一次成功发布，否则会过期并需要重建。OIDC 发布要求 npm CLI 11.5.1 及以上，流水线会先用 `scripts/check-npm-version.mjs` 校验；`package.json` 的 `repository.url` 必须与 GitHub 仓库一致。
 
 ## 文档
+
+Bot onboarding 使用 `pi-im bot add` 的扫码入口。终端显示二维码和注册链接，扫码后由官方 `registerApp` 创建飞书或 Lark 应用。扫码用户成为管理员和私聊用户。真实扫码完成后，需要在飞书开发者后台确认长连接订阅和版本发布状态。
+
+Bot 默认工作区为 `PI_IM_WORKSPACE` 或 `$HOME/.pi/im`。`PI_IM_DATA_DIR` 和全局 `--data-dir` 控制 pi-im 数据目录，`PI_CODING_AGENT_DIR` 和 `--agent-dir` 继续控制 Pi 共享目录。运行中的服务可以通过 `POST /v1/reload` 读取新 Bot，聊天可以使用 `/workspace` 设置工作区覆盖。
 
 设计文档位于 `docs/`，其中 `docs/architecture.md` 描述模块边界，`docs/adr/` 记录已接受的技术决定。

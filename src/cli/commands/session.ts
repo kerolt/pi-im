@@ -81,6 +81,7 @@ function printBinding(
     ["话题", summary.threadId],
     ["人格", summary.personaId],
     ["会话文件", summary.sessionFile],
+    ["工作区", summary.workspace],
   ]);
 }
 
@@ -99,7 +100,7 @@ export async function sessionListCommand(options: ControlCommandOptions): Promis
 
   for (const session of sessions) {
     options.io.stdout(
-      `${displayTargetKey(session.targetKey)}\t${session.personaId}\t${session.sessionFile}`,
+      `${displayTargetKey(session.targetKey)}\t${session.personaId}\t${session.workspace}\t${session.sessionFile}`,
     );
   }
 }
@@ -129,6 +130,7 @@ export async function sessionShowCommand(options: SessionShowOptions): Promise<v
     ["话题", session.threadId],
     ["人格", session.personaId],
     ["会话文件", session.sessionFile],
+    ["工作区", session.workspace],
     ["创建时间", session.createdAt],
     ["更新时间", session.updatedAt],
   ]);

@@ -59,6 +59,7 @@ export interface SessionSummary {
   personaId: string;
   sessionFile: string;
   createdAt: string;
+  workspace: string;
   updatedAt: string;
 }
 
@@ -76,6 +77,20 @@ export interface ResolveUnknownResult {
   id: string;
   state: TurnState;
   targetKey: string;
+}
+
+/** 运行期重载加入的 Bot 及其连接结果。 */
+export interface ReloadedBot {
+  id: string;
+  channel: string;
+  state: ChannelConnectionState;
+  error?: string;
+}
+
+/** `POST /v1/reload` 的响应。 */
+export interface ReloadResult {
+  bots: ReloadedBot[];
+  personas: string[];
 }
 
 export type { PersonaPreset };

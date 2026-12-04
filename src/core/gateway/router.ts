@@ -116,6 +116,7 @@ export class SessionRouter {
       targetKey,
       persona,
       ...(binding === undefined ? {} : { sessionFile: binding.sessionFile }),
+      cwd: this.#state.workspaces.findByTargetKey(targetKey)?.workspace ?? bot.workspace,
     });
 
     if (binding === undefined) {

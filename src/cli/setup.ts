@@ -11,6 +11,7 @@ import {
   type RunLock,
 } from "../core/control/index.js";
 import { ControlService } from "../core/control/service.js";
+import type { ReloadedBot, ReloadResult } from "../core/control/types.js";
 import { DeliveryService } from "../core/delivery/service.js";
 import { Gateway } from "../core/gateway/gateway.js";
 import { loadPersonas } from "../core/persona/loader.js";
@@ -24,6 +25,8 @@ export type ChannelRegistryFactory = (
 export interface AgentRuntimeOptions {
   /** 覆盖 PI_CODING_AGENT_DIR。 */
   agentDir?: string;
+  /** 覆盖 PI_IM_DATA_DIR。 */
+  dataDir?: string;
   /** 渠道注册表工厂。缺省时不启动任何渠道。 */
   channelRegistry?: ChannelRegistryFactory;
 }
@@ -44,28 +47,33 @@ export interface AgentRuntime {
  * 投递服务并启动控制 Socket。
  */
 export async function startAgentRuntime(options: AgentRuntimeOptions = {}): Promise<AgentRuntime> {
-  const paths = resolvePaths(options.agentDir);
+  const paths = resolvePaths(options.agentDir, options.dataDir);
   let state: StateStore | undefined;
   let gateway: Gateway | undefined;
   let channelManager: ChannelManager | undefined;
   let delivery: DeliveryService | undefined;
   let control: ControlServer | undefined;
   let lock: RunLock | undefined;
+  let service: ControlService | undefined;
+  let reloadPromise: Promise<ReloadResult> | undefined;
 
   try {
     // 进程锁保护陈旧端点清理与绑定，并覆盖整个运行期。
-    lock = await acquireRunLock(paths.imDir);
+    lock = await acquireRunLock(paths.dataDir);
 
     // 先占住控制端点。第二个 run 必须在恢复队列或连接渠道前失败。
-    control = new ControlServer({ socketPath: controlSocketPath(paths.imDir) });
+    control = new ControlServer({ socketPath: controlSocketPath(paths.dataDir) });
     await control.start();
 
     const { config } = await loadPiImConfigMigrating(paths.configPath);
     const credentials = await loadCredentials(paths.credentialsPath);
     const personas = await loadPersonas(paths.personasDir);
-    const runtime = await PiRuntime.create({ agentDir: paths.agentDir });
+    const runtime = await PiRuntime.create({
+      agentDir: paths.agentDir,
+      sessionDir: join(paths.dataDir, "sessions"),
+    });
 
-    state = StateStore.open({ path: join(paths.imDir, "state.db") });
+    state = StateStore.open({ path: join(paths.dataDir, "state.db") });
     const startedAt = new Date().toISOString();
 
     gateway = new Gateway({ config, state, runtime, personas, credentials, paths });
@@ -95,7 +103,7 @@ export async function startAgentRuntime(options: AgentRuntimeOptions = {}): Prom
     // 渠道与其他服务就绪后再唤醒恢复队列。
     gateway.resumeScheduling();
 
-    const service = new ControlService({
+    service = new ControlService({
       config,
       personas,
       credentials,
@@ -103,6 +111,13 @@ export async function startAgentRuntime(options: AgentRuntimeOptions = {}): Prom
       gateway,
       channelManager,
       startedAt,
+      reload: async () => {
+        if (reloadPromise !== undefined) return reloadPromise;
+        reloadPromise = reloadRuntime(paths, service, gateway, channelManager).finally(() => {
+          reloadPromise = undefined;
+        });
+        return reloadPromise;
+      },
     });
     control.attach(service);
   } catch (error) {
@@ -145,12 +160,74 @@ export async function startAgentRuntime(options: AgentRuntimeOptions = {}): Prom
   };
 }
 
-function resolvePaths(agentDir: string | undefined): PiImPaths {
-  if (agentDir === undefined) {
-    return resolvePiImPaths(process.env);
+function resolvePaths(agentDir: string | undefined, dataDir: string | undefined): PiImPaths {
+  const env = { ...process.env };
+  if (agentDir !== undefined) env.PI_CODING_AGENT_DIR = agentDir;
+  if (dataDir !== undefined) env.PI_IM_DATA_DIR = dataDir;
+  return resolvePiImPaths(env);
+}
+
+/** 运行期重载：只合并新增 Bot 与新人格，并自动连接新 Bot。 */
+async function reloadRuntime(
+  paths: PiImPaths,
+  service: ControlService | undefined,
+  gateway: Gateway | undefined,
+  channelManager: ChannelManager | undefined,
+): Promise<ReloadResult> {
+  const activeService = requireDefined(service, "控制服务未初始化");
+  const activeGateway = requireDefined(gateway, "网关未初始化");
+  const activeManager = requireDefined(channelManager, "渠道管理器未初始化");
+  const { config } = await loadPiImConfigMigrating(paths.configPath);
+  const credentials = await loadCredentials(paths.credentialsPath);
+  const personas = await loadPersonas(paths.personasDir);
+
+  const currentPersonas = new Set(activeService.listPersonas().map((persona) => persona.id));
+  const addedPersonas = [...personas.keys()].filter((id) => !currentPersonas.has(id));
+
+  for (const id of addedPersonas) {
+    const persona = personas.get(id);
+
+    if (persona !== undefined) activeGateway.addPersona(persona);
   }
 
-  return resolvePiImPaths({ ...process.env, PI_CODING_AGENT_DIR: agentDir });
+  const bots: ReloadedBot[] = [];
+
+  for (const bot of config.bots) {
+    if (activeGateway.hasBot(bot.id)) continue;
+
+    const persona = personas.get(bot.personaId);
+    const credential = credentials[bot.credentialRef];
+
+    if (persona === undefined || credential === undefined) {
+      bots.push({
+        id: bot.id,
+        channel: bot.channel,
+        state: "failed",
+        error: `Bot ${bot.id} 的人格或凭据不存在`,
+      });
+      continue;
+    }
+
+    activeGateway.addBot(bot, persona);
+    activeManager.addBot(bot, credential);
+
+    try {
+      const status = await activeManager.connect(bot.id);
+
+      bots.push({ id: bot.id, channel: bot.channel, state: status.state });
+    } catch (error) {
+      bots.push({
+        id: bot.id,
+        channel: bot.channel,
+        state: "failed",
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+
+  activeService.replaceSnapshot(config, personas, credentials);
+
+  return { bots, personas: addedPersonas };
 }
 
 async function stopResources(

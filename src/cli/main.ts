@@ -1,5 +1,5 @@
-import { Command, CommanderError } from "commander";
-import { resolvePiImPaths } from "../core/config/paths.js";
+import { Command, CommanderError, Option } from "commander";
+import { type PiImPaths, resolvePiImPaths } from "../core/config/paths.js";
 import { controlSocketPath } from "../core/control/paths.js";
 import {
   botConnectCommand,
@@ -47,6 +47,7 @@ export const CLI_VERSION = readManifest().version;
 interface CommonOptions {
   json?: boolean;
   agentDir?: string;
+  dataDir?: string;
   file?: string;
   credentials?: string;
 }
@@ -90,7 +91,8 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
     .name("pi-im")
     .description("Pi IM 网关与控制命令")
     .version(CLI_VERSION)
-    .option("--agent-dir <dir>", "覆盖 PI_CODING_AGENT_DIR");
+    .option("--agent-dir <dir>", "覆盖 PI_CODING_AGENT_DIR")
+    .option("--data-dir <dir>", "覆盖 PI_IM_DATA_DIR");
 
   program
     .command("run")
@@ -99,9 +101,11 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
     .option("--json", "JSON 输出")
     .action(async (options: CommonOptions) => {
       const resolvedAgentDir = agentDir(program, options.agentDir);
+      const resolvedDataDir = dataDir(program, options.dataDir);
 
       await runCommand({
         ...(resolvedAgentDir === undefined ? {} : { agentDir: resolvedAgentDir }),
+        ...(resolvedDataDir === undefined ? {} : { dataDir: resolvedDataDir }),
         json: options.json ?? false,
         io,
       });
@@ -113,7 +117,7 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
     .option("--json", "JSON 输出")
     .action(async (options: CommonOptions) => {
       await statusCommand({
-        socketPath: currentSocketPath(agentDir(program, options.agentDir)),
+        socketPath: currentSocketPath(program, options),
         json: options.json ?? false,
         io,
       });
@@ -125,7 +129,7 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
     .option("--json", "JSON 输出")
     .action(async (options: CommonOptions) => {
       const code = await doctorCommand({
-        paths: resolvePiImPaths(envFor(agentDir(program, options.agentDir))),
+        paths: selectedPaths(program, options),
         json: options.json ?? false,
         io,
       });
@@ -178,7 +182,7 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
     .option("--json", "JSON 输出")
     .action(async (options: CommonOptions & { dryRun?: boolean }) => {
       await upgradeCommand({
-        paths: resolvePiImPaths(envFor(agentDir(program, options.agentDir))),
+        paths: selectedPaths(program, options),
         json: options.json ?? false,
         dryRun: options.dryRun ?? false,
         io,
@@ -237,7 +241,7 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
         },
       ) => {
         await sendCommand({
-          socketPath: currentSocketPath(agentDir(program, options.agentDir)),
+          socketPath: currentSocketPath(program, options),
           bot: options.bot,
           chat: options.chat,
           ...(options.thread === undefined ? {} : { thread: options.thread }),
@@ -260,8 +264,8 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
     .option("--json", "JSON 输出")
     .action(async (options: CommonOptions) => {
       await botListCommand({
-        paths: resolvePiImPaths(envFor(agentDir(program, options.agentDir))),
-        socketPath: currentSocketPath(agentDir(program, options.agentDir)),
+        paths: selectedPaths(program, options),
+        socketPath: currentSocketPath(program, options),
         json: options.json ?? false,
         io,
       });
@@ -275,8 +279,8 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
     .action(async (id: string, options: CommonOptions) => {
       await botShowCommand({
         id,
-        paths: resolvePiImPaths(envFor(agentDir(program, options.agentDir))),
-        socketPath: currentSocketPath(agentDir(program, options.agentDir)),
+        paths: selectedPaths(program, options),
+        socketPath: currentSocketPath(program, options),
         json: options.json ?? false,
         io,
       });
@@ -285,18 +289,40 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
   bot
     .command("add")
     .description("添加机器人")
-    .requiredOption("--file <path>", "Bot 定义 JSON 文件")
-    .option("--credentials <path>", "该 Bot 的凭据 JSON 文件")
+    .option("--file <path>", "Bot 定义 JSON 文件")
+    .option("--channel <id>", "扫码渠道")
+    .option("--bot-id <id>", "扫码后 Bot ID")
+    .option("--name <name>", "扫码后 Bot 名称")
+    .option("--persona <id>", "扫码后人格 ID")
+    .option("--workspace <dir>", "Bot 工作区")
+    // 保留解析只为了给出明确的互斥提示，扫码入口自己没有凭据文件选项。
+    .addOption(new Option("--credentials <path>").hideHelp())
     .option("--json", "JSON 输出")
-    .action(async (options: CommonOptions) => {
-      await botAddCommand({
-        paths: resolvePiImPaths(envFor(agentDir(program, options.agentDir))),
-        file: requireOption(options.file, "--file"),
-        ...(options.credentials === undefined ? {} : { credentials: options.credentials }),
-        json: options.json ?? false,
-        io,
-      });
-    });
+    .action(
+      async (
+        options: CommonOptions & {
+          channel?: string;
+          botId?: string;
+          name?: string;
+          persona?: string;
+          workspace?: string;
+        },
+      ) => {
+        await botAddCommand({
+          paths: selectedPaths(program, options),
+          socketPath: currentSocketPath(program, options),
+          ...(options.file === undefined ? {} : { file: options.file }),
+          ...(options.credentials === undefined ? {} : { credentials: options.credentials }),
+          ...(options.channel === undefined ? {} : { channel: options.channel }),
+          ...(options.botId === undefined ? {} : { botId: options.botId }),
+          ...(options.name === undefined ? {} : { name: options.name }),
+          ...(options.persona === undefined ? {} : { persona: options.persona }),
+          ...(options.workspace === undefined ? {} : { workspace: options.workspace }),
+          json: options.json ?? false,
+          io,
+        });
+      },
+    );
 
   bot
     .command("update")
@@ -308,7 +334,7 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
     .action(async (id: string, options: CommonOptions) => {
       await botUpdateCommand({
         id,
-        paths: resolvePiImPaths(envFor(agentDir(program, options.agentDir))),
+        paths: selectedPaths(program, options),
         file: requireOption(options.file, "--file"),
         ...(options.credentials === undefined ? {} : { credentials: options.credentials }),
         json: options.json ?? false,
@@ -324,7 +350,7 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
     .action(async (id: string, options: CommonOptions) => {
       await botRemoveCommand({
         id,
-        paths: resolvePiImPaths(envFor(agentDir(program, options.agentDir))),
+        paths: selectedPaths(program, options),
         json: options.json ?? false,
         io,
       });
@@ -338,7 +364,7 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
     .action(async (id: string, options: CommonOptions) => {
       await botConnectCommand({
         id,
-        socketPath: currentSocketPath(agentDir(program, options.agentDir)),
+        socketPath: currentSocketPath(program, options),
         json: options.json ?? false,
         io,
       });
@@ -352,7 +378,7 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
     .action(async (id: string, options: CommonOptions) => {
       await botDisconnectCommand({
         id,
-        socketPath: currentSocketPath(agentDir(program, options.agentDir)),
+        socketPath: currentSocketPath(program, options),
         json: options.json ?? false,
         io,
       });
@@ -366,7 +392,7 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
     .action(async (id: string, options: CommonOptions) => {
       await botTestCommand({
         id,
-        socketPath: currentSocketPath(agentDir(program, options.agentDir)),
+        socketPath: currentSocketPath(program, options),
         json: options.json ?? false,
         io,
       });
@@ -380,8 +406,8 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
     .option("--json", "JSON 输出")
     .action(async (options: CommonOptions) => {
       await personaListCommand({
-        paths: resolvePiImPaths(envFor(agentDir(program, options.agentDir))),
-        socketPath: currentSocketPath(agentDir(program, options.agentDir)),
+        paths: selectedPaths(program, options),
+        socketPath: currentSocketPath(program, options),
         json: options.json ?? false,
         io,
       });
@@ -395,8 +421,8 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
     .action(async (id: string, options: CommonOptions) => {
       await personaShowCommand({
         id,
-        paths: resolvePiImPaths(envFor(agentDir(program, options.agentDir))),
-        socketPath: currentSocketPath(agentDir(program, options.agentDir)),
+        paths: selectedPaths(program, options),
+        socketPath: currentSocketPath(program, options),
         json: options.json ?? false,
         io,
       });
@@ -409,7 +435,7 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
     .option("--json", "JSON 输出")
     .action(async (options: CommonOptions) => {
       await personaCreateCommand({
-        paths: resolvePiImPaths(envFor(agentDir(program, options.agentDir))),
+        paths: selectedPaths(program, options),
         file: requireOption(options.file, "--file"),
         json: options.json ?? false,
         io,
@@ -425,7 +451,7 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
     .action(async (id: string, options: CommonOptions) => {
       await personaUpdateCommand({
         id,
-        paths: resolvePiImPaths(envFor(agentDir(program, options.agentDir))),
+        paths: selectedPaths(program, options),
         file: requireOption(options.file, "--file"),
         json: options.json ?? false,
         io,
@@ -440,7 +466,7 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
     .action(async (id: string, options: CommonOptions) => {
       await personaRemoveCommand({
         id,
-        paths: resolvePiImPaths(envFor(agentDir(program, options.agentDir))),
+        paths: selectedPaths(program, options),
         json: options.json ?? false,
         io,
       });
@@ -454,7 +480,7 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
     .option("--json", "JSON 输出")
     .action(async (options: CommonOptions) => {
       await sessionListCommand({
-        socketPath: currentSocketPath(agentDir(program, options.agentDir)),
+        socketPath: currentSocketPath(program, options),
         json: options.json ?? false,
         io,
       });
@@ -468,7 +494,7 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
     .action(async (id: string, options: CommonOptions) => {
       await sessionShowCommand({
         id,
-        socketPath: currentSocketPath(agentDir(program, options.agentDir)),
+        socketPath: currentSocketPath(program, options),
         json: options.json ?? false,
         io,
       });
@@ -494,7 +520,7 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
         },
       ) => {
         await sessionBindCommand({
-          socketPath: currentSocketPath(agentDir(program, options.agentDir)),
+          socketPath: currentSocketPath(program, options),
           bot: options.bot,
           chat: options.chat,
           sessionFile: options.session,
@@ -524,7 +550,7 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
         },
       ) => {
         await sessionUnbindCommand({
-          socketPath: currentSocketPath(agentDir(program, options.agentDir)),
+          socketPath: currentSocketPath(program, options),
           bot: options.bot,
           chat: options.chat,
           ...(options.thread === undefined ? {} : { thread: options.thread }),
@@ -538,20 +564,28 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
   return program;
 }
 
+/** 解析本次调用的共享目录与数据目录，命令行选项优先于环境变量。 */
+function selectedPaths(program: Command, options: CommonOptions): PiImPaths {
+  const env = { ...process.env };
+  const agentDirValue = agentDir(program, options.agentDir);
+  const dataDirValue = dataDir(program, options.dataDir);
+
+  if (agentDirValue !== undefined) env.PI_CODING_AGENT_DIR = agentDirValue;
+  if (dataDirValue !== undefined) env.PI_IM_DATA_DIR = dataDirValue;
+
+  return resolvePiImPaths(env);
+}
+
 function agentDir(program: Command, local: string | undefined): string | undefined {
-  const global = program.opts<{ agentDir?: string }>().agentDir;
-
-  return local ?? global;
+  return local ?? program.opts<{ agentDir?: string }>().agentDir;
 }
 
-function envFor(agentDirValue: string | undefined): NodeJS.ProcessEnv {
-  return agentDirValue === undefined
-    ? process.env
-    : { ...process.env, PI_CODING_AGENT_DIR: agentDirValue };
+function dataDir(program: Command, local: string | undefined): string | undefined {
+  return local ?? program.opts<{ dataDir?: string }>().dataDir;
 }
 
-function currentSocketPath(agentDirValue: string | undefined): string {
-  return controlSocketPath(resolvePiImPaths(envFor(agentDirValue)).imDir);
+function currentSocketPath(program: Command, options: CommonOptions): string {
+  return controlSocketPath(selectedPaths(program, options).dataDir);
 }
 
 function systemdOptions(
@@ -560,7 +594,7 @@ function systemdOptions(
   io: CliIo,
 ): SystemdCommandOptions {
   return {
-    paths: resolvePiImPaths(envFor(agentDir(program, options.agentDir))),
+    paths: selectedPaths(program, options),
     json: options.json ?? false,
     io,
   };

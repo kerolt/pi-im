@@ -11,7 +11,7 @@ import { defaultPiImConfig } from "../../src/core/config/schema.js";
 import {
   loadPiImConfigMigrating,
   readPiImConfigOrDefault,
-  withImDirLock,
+  withDataDirLock,
 } from "../../src/core/config/store.js";
 import { botConfig } from "./fixtures.js";
 import { createTempDir, removeTempDir } from "./temp.js";
@@ -142,7 +142,7 @@ describe("配置迁移", () => {
   it("迁移与写配置共用同一把锁文件", async () => {
     await writeRaw(`${JSON.stringify({ bots: [botConfig] }, null, 2)}\n`);
 
-    await withImDirLock(directory, async () => {
+    await withDataDirLock(directory, async () => {
       // 持锁期间锁文件存在。
       expect(await readdir(directory)).toContain(".config.lock");
 

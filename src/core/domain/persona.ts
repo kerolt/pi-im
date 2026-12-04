@@ -3,7 +3,7 @@ import { IsoTimestampSchema, PersonaPresetIdSchema } from "../contracts/primitiv
 import { createParser } from "../contracts/validation.js";
 
 /**
- * 人格文件 Frontmatter。文件位于 `~/.pi/agent/im/personas/*.md`，
+ * 人格文件 Frontmatter。文件位于 `dataDir/personas/*.md`，
  * Frontmatter 保存标识信息，正文保存人格系统提示。
  */
 export const PersonaFrontmatterSchema = Type.Object(

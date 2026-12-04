@@ -1,12 +1,15 @@
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { controlRequest } from "../../src/cli/client.js";
 import type { CliIo } from "../../src/cli/io.js";
 import { runCli } from "../../src/cli/main.js";
+import { readCredentialsOrEmpty } from "../../src/cli/management.js";
 import { startAgentRuntime } from "../../src/cli/setup.js";
+import { writeCredentialsFile } from "../../src/core/config/credentials.js";
 import { type PiImPaths, resolvePiImPaths } from "../../src/core/config/paths.js";
+import { readPiImConfigOrDefault } from "../../src/core/config/store.js";
 
 let root: string;
 let paths: PiImPaths;
@@ -83,19 +86,19 @@ async function writeBotFile(id: string, overrides: Record<string, unknown> = {})
     "utf8",
   );
 
+  await writeCredentialEntry(`${id}-cred`, "test-secret");
   return filePath;
 }
 
-async function writeCredentialsFile(ref: string, secret: string): Promise<string> {
-  const filePath = join(root, `${ref}-credentials.json`);
+async function writeCredentialEntry(ref: string, secret: string): Promise<void> {
+  await mkdir(paths.dataDir, { recursive: true, mode: 0o700 });
 
-  await writeFile(
-    filePath,
-    `${JSON.stringify({ appId: "cli_test_app", appSecret: secret }, null, 2)}\n`,
-    "utf8",
-  );
+  const current = await readCredentialsOrEmpty(paths.credentialsPath);
 
-  return filePath;
+  await writeCredentialsFile(paths.credentialsPath, {
+    ...current,
+    credentials: { ...current.credentials, [ref]: { appId: "cli_test_app", appSecret: secret } },
+  });
 }
 
 describe("首次配置与人格管理", () => {
@@ -113,17 +116,9 @@ describe("首次配置与人格管理", () => {
     expect(personaStat.mode & 0o777).toBe(0o600);
 
     const botFile = await writeBotFile("support-bot");
-    const credentialsFile = await writeCredentialsFile("support-bot-cred", "top-secret-value");
+    await writeCredentialEntry("support-bot-cred", "top-secret-value");
 
-    const createdBot = await cli(
-      "bot",
-      "add",
-      "--file",
-      botFile,
-      "--credentials",
-      credentialsFile,
-      "--json",
-    );
+    const createdBot = await cli("bot", "add", "--file", botFile, "--json");
 
     expect(createdBot.code).toBe(0);
     expect(JSON.parse(createdBot.stdout)).toMatchObject({
@@ -143,15 +138,7 @@ describe("首次配置与人格管理", () => {
 
   it("离线 list 与 show 读取持久配置", async () => {
     await cli("persona", "create", "--file", await writePersonaFile("support-engineer", "正文。"));
-    await cli(
-      "bot",
-      "add",
-      "--file",
-      await writeBotFile("support-bot"),
-      "--credentials",
-      await writeCredentialsFile("support-bot-cred", "secret"),
-      "--json",
-    );
+    await cli("bot", "add", "--file", await writeBotFile("support-bot"), "--json");
 
     const bots = await cli("bot", "list", "--json");
     expect(bots.code).toBe(0);
@@ -176,14 +163,7 @@ describe("首次配置与人格管理", () => {
 
   it("更新 Bot 接受完整定义并要求同 ID", async () => {
     await cli("persona", "create", "--file", await writePersonaFile("support-engineer", "正文。"));
-    await cli(
-      "bot",
-      "add",
-      "--file",
-      await writeBotFile("support-bot"),
-      "--credentials",
-      await writeCredentialsFile("support-bot-cred", "secret"),
-    );
+    await cli("bot", "add", "--file", await writeBotFile("support-bot"));
 
     const updatedFile = await writeBotFile("support-bot", {
       name: "新名称",
@@ -249,14 +229,7 @@ describe("错误与约束", () => {
     expect(duplicatePersona.code).toBe(1);
     expect(duplicatePersona.stderr).toContain("人格已存在");
 
-    await cli(
-      "bot",
-      "add",
-      "--file",
-      await writeBotFile("support-bot"),
-      "--credentials",
-      await writeCredentialsFile("support-bot-cred", "secret"),
-    );
+    await cli("bot", "add", "--file", await writeBotFile("support-bot"));
 
     const duplicateBot = await cli(
       "bot",
@@ -295,8 +268,6 @@ describe("错误与约束", () => {
       "add",
       "--file",
       await writeBotFile("support-bot", { personaId: "ghost-persona" }),
-      "--credentials",
-      await writeCredentialsFile("support-bot-cred", "secret"),
     );
 
     expect(result.code).toBe(1);
@@ -305,14 +276,7 @@ describe("错误与约束", () => {
 
   it("拒绝删除仍被 Bot 引用的人格", async () => {
     await cli("persona", "create", "--file", await writePersonaFile("support-engineer", "正文。"));
-    await cli(
-      "bot",
-      "add",
-      "--file",
-      await writeBotFile("support-bot"),
-      "--credentials",
-      await writeCredentialsFile("support-bot-cred", "secret"),
-    );
+    await cli("bot", "add", "--file", await writeBotFile("support-bot"));
 
     const rejected = await cli("persona", "remove", "support-engineer");
     expect(rejected.code).toBe(1);
@@ -328,7 +292,9 @@ describe("错误与约束", () => {
   it("拒绝只给引用名但不存在的凭据", async () => {
     await cli("persona", "create", "--file", await writePersonaFile("support-engineer", "正文。"));
 
-    const result = await cli("bot", "add", "--file", await writeBotFile("support-bot"));
+    const botFile = await writeBotFile("support-bot");
+    await rm(paths.credentialsPath, { force: true });
+    const result = await cli("bot", "add", "--file", botFile);
 
     expect(result.code).toBe(1);
     expect(result.stderr).toContain("凭据引用不存在：support-bot-cred");
@@ -336,14 +302,7 @@ describe("错误与约束", () => {
 
   it("移除 Bot 保留已存凭据", async () => {
     await cli("persona", "create", "--file", await writePersonaFile("support-engineer", "正文。"));
-    await cli(
-      "bot",
-      "add",
-      "--file",
-      await writeBotFile("support-bot"),
-      "--credentials",
-      await writeCredentialsFile("support-bot-cred", "secret-value"),
-    );
+    await cli("bot", "add", "--file", await writeBotFile("support-bot"));
 
     await cli("bot", "remove", "support-bot");
 
@@ -356,16 +315,9 @@ describe("错误与约束", () => {
 
   it("写入不留下临时文件", async () => {
     await cli("persona", "create", "--file", await writePersonaFile("support-engineer", "正文。"));
-    await cli(
-      "bot",
-      "add",
-      "--file",
-      await writeBotFile("support-bot"),
-      "--credentials",
-      await writeCredentialsFile("support-bot-cred", "secret"),
-    );
+    await cli("bot", "add", "--file", await writeBotFile("support-bot"));
 
-    const imEntries = await readdir(paths.imDir);
+    const imEntries = await readdir(paths.dataDir);
     const personaEntries = await readdir(paths.personasDir);
 
     expect(imEntries.filter((name) => name.endsWith(".tmp"))).toEqual([]);
@@ -376,14 +328,7 @@ describe("错误与约束", () => {
 
   it("配置校验失败时不覆盖已有数据", async () => {
     await cli("persona", "create", "--file", await writePersonaFile("support-engineer", "正文。"));
-    await cli(
-      "bot",
-      "add",
-      "--file",
-      await writeBotFile("support-bot"),
-      "--credentials",
-      await writeCredentialsFile("support-bot-cred", "secret"),
-    );
+    await cli("bot", "add", "--file", await writeBotFile("support-bot"));
 
     const before = await readFile(paths.configPath, "utf8");
     const invalidBot = join(root, "invalid-bot.json");
@@ -399,7 +344,7 @@ describe("错误与约束", () => {
   });
 
   it("回收异常退出后留下的过期配置锁", async () => {
-    const lockPath = join(paths.imDir, ".config.lock");
+    const lockPath = join(paths.dataDir, ".config.lock");
     await mkdir(lockPath, { recursive: true });
     const expired = new Date(Date.now() - 120_000);
     await utimes(lockPath, expired, expired);
@@ -408,7 +353,7 @@ describe("错误与约束", () => {
     const result = await cli("persona", "create", "--file", persona);
 
     expect(result.code).toBe(0);
-    expect(await readdir(paths.imDir)).not.toContain(".config.lock");
+    expect(await readdir(paths.dataDir)).not.toContain(".config.lock");
   });
 
   it("并发修改同一配置时串行化且不丢数据", async () => {
@@ -424,8 +369,8 @@ describe("错误与约束", () => {
     );
 
     const results = await Promise.all([
-      cli("bot", "add", "--file", firstFile, "--credentials", credentialsFile),
-      cli("bot", "add", "--file", secondFile, "--credentials", credentialsFile),
+      cli("bot", "add", "--file", firstFile),
+      cli("bot", "add", "--file", secondFile),
     ]);
 
     expect(results.map((result) => result.code)).toEqual([0, 0]);
@@ -438,17 +383,115 @@ describe("错误与约束", () => {
   });
 });
 
-describe("加载时机", () => {
-  it("管理命令写入的配置由下一次启动加载", async () => {
+describe("扫码入口与文件入口的边界", () => {
+  it("文件入口省略 workspace 时使用默认工作区", async () => {
     await cli("persona", "create", "--file", await writePersonaFile("support-engineer", "正文。"));
-    await cli(
+
+    const botFile = await writeBotFile("support-bot", { workspace: undefined });
+    const result = await cli("bot", "add", "--file", botFile);
+
+    expect(result.code).toBe(0);
+
+    const config = await readPiImConfigOrDefault(paths.configPath);
+
+    expect(config.bots[0]?.workspace).toBe(join(homedir(), ".pi", "im"));
+    expect(config.bots[0]?.busyStrategy).toBe("queue");
+  });
+
+  it("--workspace 覆盖文件里的工作区", async () => {
+    await cli("persona", "create", "--file", await writePersonaFile("support-engineer", "正文。"));
+
+    const override = join(root, "override-workspace");
+    const result = await cli(
       "bot",
       "add",
       "--file",
       await writeBotFile("support-bot"),
-      "--credentials",
-      await writeCredentialsFile("support-bot-cred", "secret"),
+      "--workspace",
+      override,
     );
+
+    expect(result.code).toBe(0);
+
+    const config = await readPiImConfigOrDefault(paths.configPath);
+
+    expect(config.bots[0]?.workspace).toBe(override);
+  });
+
+  it("--file 与扫码选项互斥", async () => {
+    await cli("persona", "create", "--file", await writePersonaFile("support-engineer", "正文。"));
+
+    const botFile = await writeBotFile("support-bot");
+
+    for (const extra of [
+      ["--channel", "feishu"],
+      ["--bot-id", "other-bot"],
+      ["--name", "另一个名字"],
+      ["--persona", "support-engineer"],
+      ["--credentials", join(root, "some-credentials.json")],
+    ]) {
+      const result = await cli("bot", "add", "--file", botFile, ...extra);
+
+      expect(result.code).toBe(1);
+      expect(result.stderr).toContain("--file 不能与");
+    }
+  });
+
+  it("扫码入口拒绝 --json 与 --credentials", async () => {
+    const withJson = await cli("bot", "add", "--json");
+
+    expect(withJson.code).toBe(1);
+    expect(withJson.stderr).toContain("扫码添加不支持 --credentials 或 --json");
+
+    const withCredentials = await cli(
+      "bot",
+      "add",
+      "--credentials",
+      join(root, "some-credentials.json"),
+    );
+
+    expect(withCredentials.code).toBe(1);
+    expect(withCredentials.stderr).toContain("扫码添加不支持 --credentials 或 --json");
+  });
+});
+
+describe("全局 --data-dir", () => {
+  it("把配置、人格与凭据写入自定义数据目录", async () => {
+    const dataDir = join(root, "custom-data");
+    const out: string[] = [];
+    const err: string[] = [];
+    const io: CliIo = {
+      stdout: (text) => out.push(text),
+      stderr: (text) => err.push(text),
+    };
+
+    const code = await runCli(
+      [
+        "node",
+        "pi-im",
+        "--agent-dir",
+        paths.agentDir,
+        "--data-dir",
+        dataDir,
+        "persona",
+        "create",
+        "--file",
+        await writePersonaFile("support-engineer", "正文。"),
+      ],
+      io,
+    );
+
+    expect(err.join("\n")).toBe("");
+    expect(code).toBe(0);
+    expect(await readdir(join(dataDir, "personas"))).toEqual(["support-engineer.md"]);
+    await expect(readdir(join(paths.agentDir, "im", "personas"))).rejects.toThrow();
+  });
+});
+
+describe("加载时机", () => {
+  it("管理命令写入的配置由下一次启动加载", async () => {
+    await cli("persona", "create", "--file", await writePersonaFile("support-engineer", "正文。"));
+    await cli("bot", "add", "--file", await writeBotFile("support-bot"));
 
     const runtime = await startAgentRuntime({ agentDir: paths.agentDir });
 
