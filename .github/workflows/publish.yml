@@ -20,6 +20,8 @@ jobs:
           node-version: 24
           cache: pnpm
           registry-url: https://registry.npmjs.org
+      - name: 确认 npm 版本支持 trusted publishing
+        run: node scripts/check-npm-version.mjs
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
       - run: pnpm test
@@ -27,9 +29,8 @@ jobs:
       - run: pnpm build
       - run: pnpm check:pack
       - run: node scripts/check-release.mjs "${{ github.ref_name }}"
-      - run: npm publish --access public --provenance
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      # 认证走 npm Trusted Publishing：GitHub OIDC 令牌换取短期发布凭证，provenance 自动生成。
+      - run: npm publish --access public
 
   release:
     needs: publish
