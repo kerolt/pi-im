@@ -1,4 +1,4 @@
-import type { ChannelConnectionState } from "../contracts/channel.js";
+import type { ChannelCommandPanelReport, ChannelConnectionState } from "../contracts/channel.js";
 import type { Bot } from "../domain/bot.js";
 import type { PersonaPreset } from "../domain/persona.js";
 import type { StateDatabaseInfo, TurnState } from "../state/types.js";
@@ -15,6 +15,8 @@ export interface ChannelStatus {
   channel: string;
   state: ChannelConnectionState;
   detail?: string;
+  commands?: ChannelCommandPanelReport;
+  commandPanelError?: string;
   updatedAt: string;
 }
 

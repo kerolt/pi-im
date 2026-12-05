@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { parseDeliveryReceipt, parseDeliveryUpdate } from "../../src/core/contracts/delivery.js";
-import { outboundMessage, target } from "../fixtures.js";
+import { parseDeliveryReceipt } from "../../src/core/contracts/delivery.js";
+import { target } from "../fixtures.js";
 
 const baseReceipt = {
   id: "rcpt_01",
@@ -43,30 +43,6 @@ describe("DeliveryReceipt", () => {
   it("拒绝未定义的状态", () => {
     expect(() => parseDeliveryReceipt({ ...baseReceipt, status: "pending" })).toThrow(
       "DeliveryReceipt 校验失败",
-    );
-  });
-});
-
-describe("DeliveryUpdate", () => {
-  it("接受流式更新", () => {
-    const update = {
-      target,
-      platformMessageId: "om_5678",
-      blocks: outboundMessage.blocks,
-      final: false,
-    };
-
-    expect(parseDeliveryUpdate(update).final).toBe(false);
-  });
-
-  it("允许清空内容", () => {
-    const update = { target, platformMessageId: "om_5678", blocks: [], final: false };
-    expect(parseDeliveryUpdate(update).blocks).toHaveLength(0);
-  });
-
-  it("拒绝缺少 final 标记的更新", () => {
-    expect(() => parseDeliveryUpdate({ target, platformMessageId: "om_5678", blocks: [] })).toThrow(
-      "DeliveryUpdate 校验失败",
     );
   });
 });

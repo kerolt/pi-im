@@ -14,6 +14,8 @@ import type {
   ChannelAdapter,
   ChannelAdapterContext,
   ChannelCapabilities,
+  ChannelCommandPanelReport,
+  ChannelCommandSpec,
   ChannelConnectionState,
   ChannelCredentials,
   ChannelProbeResult,
@@ -39,6 +41,7 @@ import {
   parseCardActionValue,
 } from "./card.js";
 import { FeishuTransportError } from "./errors.js";
+import { reconcileSlashPanel } from "./slash-panel.js";
 import { createRealFeishuTransport, type FeishuTransport } from "./transport.js";
 
 const CHANNEL_ID = "feishu";
@@ -139,6 +142,23 @@ export class FeishuChannelAdapter implements ChannelAdapter {
       ok: true,
       detail: `机器人 ${info.openId}${info.name === undefined ? "" : `（${info.name}）`}`,
     };
+  }
+
+  /**
+   * 把命令清单对账到应用级命令面板。同步与连接状态解耦：
+   * 不发消息，也不改变 `#state`。
+   */
+  async syncCommands(commands: readonly ChannelCommandSpec[]): Promise<ChannelCommandPanelReport> {
+    return reconcileSlashPanel(
+      {
+        list: () => this.#transport.listSlashCommands(),
+        create: (command, description) => this.#transport.createSlashCommand(command, description),
+        updateDescription: (commandId, description) =>
+          this.#transport.updateSlashCommandDescription(commandId, description),
+        remove: (commandId) => this.#transport.deleteSlashCommand(commandId),
+      },
+      commands,
+    );
   }
 
   /**

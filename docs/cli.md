@@ -70,6 +70,18 @@ Pi 扩展的 `ctx.ui.select`、`ctx.ui.confirm` 与 `ctx.ui.input` 会转成聊�
 
 `/history` 显示当前会话最近 10 条消息，`/history <n>` 显示最近 n 条（1 到 30 的整数，越界或非整数只提示用法）。每条包含角色（用户、助手、工具）与本地时间 `HH:MM`；内容超过 200 字时截断并标注“已截断”，工具结果只显示工具名，不输出参数与结果内容；思考等级、模型变更等非消息记录不会出现，分支按当前分支读取。没有已绑定会话时提示发送消息会自动创建，命令不创建会话，也不调用模型。会话文件损坏等读取失败会让回合失败并输出原因。
 
+### 客户端命令面板
+
+命令清单定义在 `src/core/contracts/commands.ts` 的 `COMMAND_SPECS`，`/help` 的文本与飞书客户端输入 `/` 时的面板都从它渲染。面板条目是应用级的，同一飞书应用下的所有聊天共用一份。
+
+渠道适配器在连接成功后把清单对账到 `/open-apis/application/v7/app_slash_commands`：缺少的创建，描述不同的更新，平台上有而清单没有的删除。`start()` 与运行期 `connect()` 都会触发，扫码新增 Bot 经 `POST /v1/reload` 连接时同样生效。面板提交的命令名不带前导斜杠。
+
+面板同步失败不影响消息收发，手打命令照旧执行；结果只写入渠道状态：成功时为 `commands`（新增、更新、删除与失败名单），失败时为 `commandPanelError`。`pi-im status` 每个渠道多一行面板结果，`pi-im bot connect` 成功输出后追加一行“命令面板：新增 N 条……”。
+
+面板需要应用的 `application:app_slash_command:read` 与 `application:app_slash_command:write` 权限。扫码创建应用时确认页会预填这两项；已有应用由用户自行在开发者后台添加，没有权限时面板同步失败只写入 `commandPanelError`。
+
+飞书客户端对面板有本地缓存，写入后约 3 到 5 分钟才可见，重启客户端立即生效。
+
 ## Bot
 
 | 命令 | 作用 |
@@ -87,7 +99,7 @@ Bot 配置包含渠道、凭据引用、默认 PersonaPreset、模型、工作�
 
 `bot connect / disconnect / test` 都只通过控制服务执行，控制服务未运行时直接报错并提示先启动服务。
 
-`connect` 在已连接时返回当前状态，不重复创建适配器；`disconnect` 在未连接时幂等返回未连接状态，不应影响其他 Bot。两者返回 `{ botId, state, detail?, updatedAt }`，`/v1/status` 与 `pi-im status` 的渠道列表随连接状态变化。
+`connect` 在已连接时返回当前状态，不重复创建适配器；`disconnect` 在未连接时幂等返回未连接状态，不应影响其他 Bot。两者返回 `{ botId, state, detail?, commands?, commandPanelError?, updatedAt }`，`/v1/status` 与 `pi-im status` 的渠道列表随连接状态变化。`connect` 成功后面板同步结果随响应返回，`--json` 输出同一对象。
 
 错误分类：Bot 不存在 404；Bot 停用、渠道工厂未注册、缺少凭据 409；平台调用失败 502。`bot test` 使用最小权限接口（读取机器人自身信息）做一次真实调用，成功返回 `{ ok: true, detail }`；失败作为 502 返回平台错误码与说明，CLI 退出码非零。
 

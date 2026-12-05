@@ -1,6 +1,6 @@
 import { type Static, Type } from "typebox";
 import type { Bot } from "../domain/bot.js";
-import type { DeliveryReceipt, DeliveryUpdate } from "./delivery.js";
+import type { DeliveryReceipt } from "./delivery.js";
 import type {
   InteractionAnswer,
   InteractionAnswerOutcome,
@@ -98,6 +98,26 @@ export interface ChannelProbeResult {
   detail: string;
 }
 
+/** 渠道原生命令面板的条目。`name` 不带前导斜杠。 */
+export interface ChannelCommandSpec {
+  name: string;
+  description: string;
+}
+
+/** 单条面板指令同步失败的原因。 */
+export interface ChannelCommandPanelFailure {
+  command: string;
+  reason: string;
+}
+
+/** 一次面板对账的结果，`failed` 记录未生效的条目。 */
+export interface ChannelCommandPanelReport {
+  added: string[];
+  updated: string[];
+  removed: string[];
+  failed: ChannelCommandPanelFailure[];
+}
+
 /**
  * 消息渠道适配器。每个适配器对应一个 Bot 连接，
  * 负责平台协议与统一消息模型之间的双向转换。
@@ -115,13 +135,16 @@ export interface ChannelAdapter {
     producer: ChannelStreamProducer,
     options?: StreamDeliveryOptions,
   ): Promise<DeliveryReceipt>;
-  /** 流式更新已经发出的消息；渠道不支持流式时可以不实现。 */
-  update?(update: DeliveryUpdate): Promise<DeliveryReceipt>;
   /**
    * 用真实凭据做一次最小权限的平台调用，不要求适配器已经连接。
    * 失败时抛出带平台错误码与说明的错误。
    */
   probe?(): Promise<ChannelProbeResult>;
+  /**
+   * 把支持的命令同步到平台原生面板；渠道没有面板时不实现。
+   * 失败时抛出，调用方按尽力而为处理，不影响连接状态。
+   */
+  syncCommands?(commands: readonly ChannelCommandSpec[]): Promise<ChannelCommandPanelReport>;
 }
 
 export interface ChannelOnboardingOptions {

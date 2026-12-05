@@ -1,3 +1,4 @@
+import type { ChannelCommandPanelReport } from "../../core/contracts/index.js";
 import type { CliIo } from "../io.js";
 
 export interface ControlCommandOptions {
@@ -18,4 +19,24 @@ export function printFields(
   for (const [label, value] of fields) {
     io.stdout(`${label}：${value === undefined ? "-" : value}`);
   }
+}
+
+/** 命令面板结果的单行说明，没有结果时返回 undefined。 */
+export function commandPanelSummary(source: {
+  commands?: ChannelCommandPanelReport;
+  commandPanelError?: string;
+}): string | undefined {
+  if (source.commandPanelError !== undefined) {
+    return `同步失败：${source.commandPanelError}`;
+  }
+
+  const report = source.commands;
+
+  if (report === undefined) {
+    return undefined;
+  }
+
+  const failed = report.failed.length === 0 ? "" : `，失败 ${report.failed.length} 条`;
+
+  return `新增 ${report.added.length} 条，更新 ${report.updated.length} 条，删除 ${report.removed.length} 条${failed}`;
 }

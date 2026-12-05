@@ -5,7 +5,6 @@ import {
   type ChannelCapabilities,
   type ChannelStatus,
   type DeliveryReceipt,
-  type DeliveryUpdate,
   type InboundMessage,
   type OutboundMessage,
   parseInboundMessage,
@@ -58,10 +57,7 @@ describe("契约类型", () => {
     expectTypeOf(parsed).toEqualTypeOf<InboundMessage>();
   });
 
-  it("适配器只在支持的渠道上提供流式更新", () => {
-    expectTypeOf<ChannelAdapter["update"]>().toEqualTypeOf<
-      ((update: DeliveryUpdate) => Promise<DeliveryReceipt>) | undefined
-    >();
+  it("启动上下文传入完整 Bot", () => {
     expectTypeOf<ChannelAdapterContext["bot"]>().toEqualTypeOf<Bot>();
   });
 

@@ -3,6 +3,7 @@ import { ChannelManager } from "../core/channel/manager.js";
 import { loadCredentials } from "../core/config/credentials.js";
 import { type PiImPaths, resolvePiImPaths } from "../core/config/paths.js";
 import { loadPiImConfigMigrating } from "../core/config/store.js";
+import { COMMAND_SPECS } from "../core/contracts/commands.js";
 import type { ChannelAdapterFactory } from "../core/contracts/index.js";
 import {
   acquireRunLock,
@@ -91,6 +92,10 @@ export async function startAgentRuntime(options: AgentRuntimeOptions = {}): Prom
       bots: config.bots,
       credentials,
       registry: options.channelRegistry?.(paths) ?? new Map(),
+      commands: COMMAND_SPECS.map((spec) => ({
+        name: spec.name.slice(1),
+        description: spec.description,
+      })),
       onInboundMessage: async (message) => {
         gateway?.accept(message);
       },

@@ -1,6 +1,7 @@
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { COMMAND_SPECS } from "../../src/core/contracts/commands.js";
 import { deliveryTargetKey } from "../../src/core/contracts/target.js";
 import type { GatewayEvent } from "../../src/core/gateway/events.js";
 import type { Gateway } from "../../src/core/gateway/gateway.js";
@@ -114,6 +115,29 @@ describe("控制命令", () => {
     expect(turnText(accepted.turnId)).toContain("/history [1-30]");
     expect(testEnv.state.turns.find(accepted.turnId)?.state).toBe("succeeded");
     expect(await readEvidence(testEnv)).toEqual([]);
+  });
+
+  it("/help 按命令清单渲染，条目与顺序稳定", async () => {
+    await setup();
+    const accepted = currentGateway().accept(command("/help", "evt_help_order"));
+    await currentGateway().drain();
+
+    if (!accepted.accepted) {
+      throw new Error("命令未被接受");
+    }
+
+    const lines = turnText(accepted.turnId).split("\n");
+    expect(lines[0]).toBe("可用命令：");
+
+    const entries = lines.slice(1);
+    expect(entries).toHaveLength(COMMAND_SPECS.length);
+    expect(entries.map((line) => line.split(" ")[0])).toEqual(
+      COMMAND_SPECS.map((spec) => spec.name),
+    );
+    expect(turnText(accepted.turnId)).toContain("/history [1-30] — 查看会话最近消息");
+    expect(turnText(accepted.turnId)).toContain(
+      "/preset [id] — 查看或切换默认人格（仅管理员），别名 /persona",
+    );
   });
 
   it("/status 直接回复队列与 Bot 信息，不调用模型", async () => {

@@ -1,6 +1,19 @@
 import { registerApp } from "@larksuiteoapi/node-sdk";
 import type { ChannelOnboarding } from "../../core/contracts/channel.js";
 
+/** 飞书应用需要的租户权限。 */
+export const FEISHU_TENANT_SCOPES = [
+  "im:message.p2p_msg:readonly",
+  "im:message.group_at_msg:readonly",
+  "im:message.group_msg",
+  "im:message:send_as_bot",
+  "im:message:readonly",
+  "im:resource",
+  "im:message:update",
+  "application:app_slash_command:read",
+  "application:app_slash_command:write",
+] as const;
+
 export const feishuOnboarding: ChannelOnboarding = {
   channel: "feishu",
   label: "飞书 / Lark",
@@ -14,17 +27,7 @@ export const feishuOnboarding: ChannelOnboarding = {
       appPreset: { name: "Pi IM 机器人", desc: "通过 pi-im 接入的消息机器人" },
       addons: {
         preset: true,
-        scopes: {
-          tenant: [
-            "im:message.p2p_msg:readonly",
-            "im:message.group_at_msg:readonly",
-            "im:message.group_msg",
-            "im:message:send_as_bot",
-            "im:message:readonly",
-            "im:resource",
-            "im:message:update",
-          ],
-        },
+        scopes: { tenant: [...FEISHU_TENANT_SCOPES] },
         events: { items: { tenant: ["im.message.receive_v1"] } },
         callbacks: { items: ["card.action.trigger"] },
       },

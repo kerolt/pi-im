@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { CliError, controlRequest } from "../../src/cli/client.js";
 import { botListCommand, botShowCommand } from "../../src/cli/commands/bot.js";
+import { commandPanelSummary } from "../../src/cli/commands/common.js";
 import { personaListCommand, personaShowCommand } from "../../src/cli/commands/persona.js";
 import { sessionListCommand, sessionShowCommand } from "../../src/cli/commands/session.js";
 import { statusCommand } from "../../src/cli/commands/status.js";
@@ -152,6 +153,32 @@ describe("CLI 只读命令", () => {
     const runtimeCheck = report.checks.find((check) => check.name === "pi-runtime");
     expect(runtimeCheck?.ok).toBe(true);
     expect(runtimeCheck?.detail).toMatch(/^模型目录包含 \d+ 个模型$/);
+  });
+});
+
+describe("命令面板摘要", () => {
+  it("带面板结果时输出计数", () => {
+    expect(
+      commandPanelSummary({
+        commands: { added: ["help"], updated: ["status"], removed: [], failed: [] },
+      }),
+    ).toBe("新增 1 条，更新 1 条，删除 0 条");
+
+    expect(
+      commandPanelSummary({
+        commands: {
+          added: [],
+          updated: [],
+          removed: [],
+          failed: [{ command: "help", reason: "拒绝" }],
+        },
+      }),
+    ).toBe("新增 0 条，更新 0 条，删除 0 条，失败 1 条");
+  });
+
+  it("失败时输出原因，没有结果时返回空", () => {
+    expect(commandPanelSummary({ commandPanelError: "权限不足" })).toBe("同步失败：权限不足");
+    expect(commandPanelSummary({})).toBeUndefined();
   });
 });
 

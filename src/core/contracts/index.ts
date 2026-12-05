@@ -1,5 +1,6 @@
 export * from "./blocks.js";
 export * from "./channel.js";
+export * from "./commands.js";
 export * from "./delivery.js";
 export * from "./interaction.js";
 export * from "./message.js";

@@ -1,5 +1,5 @@
 import { type Static, Type } from "typebox";
-import { type OutboundBlock, OutboundBlockSchema } from "./blocks.js";
+import type { OutboundBlock } from "./blocks.js";
 import { IdentifierSchema, IsoTimestampSchema } from "./primitives.js";
 import { DeliveryTargetSchema } from "./target.js";
 import { createParser } from "./validation.js";
@@ -71,18 +71,4 @@ export type DeliveryStatus = DeliveryReceipt["status"];
 
 export const parseDeliveryReceipt = createParser(DeliveryReceiptSchema, "DeliveryReceipt");
 
-/** 流式投递更新，指向已经发出的那条平台消息。 */
-export const DeliveryUpdateSchema = Type.Object(
-  {
-    target: DeliveryTargetSchema,
-    platformMessageId: IdentifierSchema,
-    blocks: Type.Array(OutboundBlockSchema, { maxItems: 64 }),
-    final: Type.Boolean(),
-  },
-  { additionalProperties: false },
-);
-
-export type DeliveryUpdate = Static<typeof DeliveryUpdateSchema>;
 export type { OutboundBlock };
-
-export const parseDeliveryUpdate = createParser(DeliveryUpdateSchema, "DeliveryUpdate");

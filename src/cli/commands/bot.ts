@@ -5,7 +5,7 @@ import type { BotDetail, BotSummary } from "../../core/control/types.js";
 import { CliError, controlRequest, isControlUnavailable } from "../client.js";
 import { printJson } from "../io.js";
 import { getBotFromDisk, listBotsFromDisk } from "../offline.js";
-import { type ControlCommandOptions, printFields } from "./common.js";
+import { type ControlCommandOptions, commandPanelSummary, printFields } from "./common.js";
 
 export interface BotListOptions extends ControlCommandOptions {
   paths: PiImPaths;
@@ -142,6 +142,12 @@ function printStatus(
     ["详情", status.detail],
     ["更新时间", status.updatedAt],
   ]);
+
+  const panel = commandPanelSummary(status);
+
+  if (panel !== undefined) {
+    options.io.stdout(`命令面板：${panel}`);
+  }
 }
 
 async function withFallback<T>(online: () => Promise<T>, offline: () => Promise<T>): Promise<T> {

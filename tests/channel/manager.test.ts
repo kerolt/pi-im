@@ -5,7 +5,13 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createFeishuChannelFactory } from "../../src/channel/feishu/factory.js";
 import { ChannelError } from "../../src/core/channel/errors.js";
 import { ChannelManager } from "../../src/core/channel/manager.js";
-import type { ChannelAdapterFactory } from "../../src/core/contracts/index.js";
+import type {
+  ChannelAdapter,
+  ChannelAdapterFactory,
+  ChannelCapabilities,
+  ChannelCommandPanelReport,
+  ChannelCommandSpec,
+} from "../../src/core/contracts/index.js";
 import type { Bot } from "../../src/core/domain/bot.js";
 import { botFor } from "../gateway/harness.js";
 
@@ -75,5 +81,156 @@ describe("ChannelManager", () => {
     const manager = createManager([bot], new Map());
 
     await expect(manager.stop()).resolves.toBeUndefined();
+  });
+});
+
+const PANEL_CAPABILITIES: ChannelCapabilities = {
+  channel: "feishu",
+  threads: false,
+  streaming: false,
+  markdown: true,
+  cards: false,
+  media: { image: false, file: false },
+  interactions: [],
+};
+
+const COMMANDS: readonly ChannelCommandSpec[] = [{ name: "help", description: "查看命令列表" }];
+
+const PANEL_REPORT: ChannelCommandPanelReport = {
+  added: ["help"],
+  updated: [],
+  removed: [],
+  failed: [],
+};
+
+interface FakeAdapterOptions {
+  syncCommands?: (commands: readonly ChannelCommandSpec[]) => Promise<ChannelCommandPanelReport>;
+}
+
+/** 不连接任何平台的适配器，只记录面板同步调用。 */
+function fakeFactory(options: FakeAdapterOptions = {}): ChannelAdapterFactory {
+  return {
+    channel: "feishu",
+    create: () => {
+      const adapter: ChannelAdapter = {
+        capabilities: PANEL_CAPABILITIES,
+        start: async () => {},
+        stop: async () => {},
+        status: () => ({ state: "connected", updatedAt: new Date().toISOString() }),
+        send: async () => {
+          throw new Error("测试环境不发送消息");
+        },
+      };
+
+      if (options.syncCommands !== undefined) {
+        adapter.syncCommands = options.syncCommands;
+      }
+
+      return adapter;
+    },
+  };
+}
+
+function panelManager(
+  factory: ChannelAdapterFactory,
+  commands: readonly ChannelCommandSpec[] = COMMANDS,
+): ChannelManager {
+  return new ChannelManager({
+    bots: [bot],
+    credentials: { "feishu-support": { appId: "test-app", appSecret: "test-secret" } },
+    registry: new Map([["feishu", factory]]),
+    commands,
+    onInboundMessage: async () => {},
+    onInteractionAnswer: async () => ({ kind: "rejected", reason: "测试环境不处理卡片回答" }),
+  });
+}
+
+describe("ChannelManager 命令面板同步", () => {
+  it("start 激活后按注入的命令同步面板", async () => {
+    const seen: (readonly ChannelCommandSpec[])[] = [];
+    const manager = panelManager(
+      fakeFactory({
+        syncCommands: async (commands) => {
+          seen.push(commands);
+          return PANEL_REPORT;
+        },
+      }),
+    );
+
+    await manager.start();
+
+    expect(seen).toEqual([COMMANDS]);
+    expect(manager.statuses()[0]?.commands).toEqual(PANEL_REPORT);
+
+    await manager.stop();
+  });
+
+  it("connect 也会触发面板同步", async () => {
+    let calls = 0;
+    const manager = panelManager(
+      fakeFactory({
+        syncCommands: async () => {
+          calls += 1;
+          return PANEL_REPORT;
+        },
+      }),
+    );
+
+    const status = await manager.connect("support-bot");
+
+    expect(calls).toBe(1);
+    expect(status.commands).toEqual(PANEL_REPORT);
+
+    await manager.stop();
+  });
+
+  it("同步失败只记录原因，连接状态不变", async () => {
+    const manager = panelManager(
+      fakeFactory({
+        syncCommands: async () => {
+          throw new Error("应用缺少 application:app_slash_command:write 权限");
+        },
+      }),
+    );
+
+    await manager.start();
+
+    const status = manager.statuses()[0];
+    expect(status?.state).toBe("connected");
+    expect(status?.commands).toBeUndefined();
+    expect(status?.commandPanelError).toBe("应用缺少 application:app_slash_command:write 权限");
+
+    await manager.stop();
+  });
+
+  it("渠道不实现面板能力时不调用", async () => {
+    const manager = panelManager(fakeFactory());
+
+    await manager.start();
+
+    const status = manager.statuses()[0];
+    expect(status?.commands).toBeUndefined();
+    expect(status?.commandPanelError).toBeUndefined();
+
+    await manager.stop();
+  });
+
+  it("命令清单为空时不调用", async () => {
+    let calls = 0;
+    const manager = panelManager(
+      fakeFactory({
+        syncCommands: async () => {
+          calls += 1;
+          return PANEL_REPORT;
+        },
+      }),
+      [],
+    );
+
+    await manager.start();
+
+    expect(calls).toBe(0);
+
+    await manager.stop();
   });
 });

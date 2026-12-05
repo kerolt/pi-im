@@ -2,6 +2,12 @@ import { stat } from "node:fs/promises";
 import { resolveWorkspacePath } from "../config/paths.js";
 import type { PiImConfig } from "../config/schema.js";
 import { isMissingPath } from "../config/store.js";
+import {
+  COMMAND_NAMES,
+  COMMAND_SPECS,
+  type CommandName,
+  type CommandSpec,
+} from "../contracts/commands.js";
 import type { InboundMessage } from "../contracts/message.js";
 import { deliveryTargetKey } from "../contracts/target.js";
 import type { Bot, ModelRef } from "../domain/bot.js";
@@ -10,22 +16,6 @@ import type { StateStore } from "../state/store.js";
 import { TURN_STATES } from "../state/types.js";
 import { GatewayError } from "./errors.js";
 import type { SessionRouter } from "./router.js";
-
-/** 网关支持的控制命令（规范名）。 */
-export const COMMAND_NAMES = [
-  "/help",
-  "/status",
-  "/new",
-  "/stop",
-  "/steer",
-  "/compact",
-  "/preset",
-  "/model",
-  "/workspace",
-  "/history",
-] as const;
-
-export type CommandName = (typeof COMMAND_NAMES)[number];
 
 /** 命令别名与规范名的对应关系。 */
 export const COMMAND_ALIASES = { "/persona": "/preset" } as const;
@@ -152,21 +142,16 @@ export async function executeCommand(
   }
 }
 
-function helpText(): string {
-  const lines = [
-    "可用命令：",
-    "/help — 查看命令列表",
-    "/status — 查看当前会话与队列状态",
-    "/new — 解除当前会话绑定，下一条消息新建会话",
-    "/stop — 停止当前正在执行的回答",
-    "/steer <文字> — 向正在执行的回答补充说明",
-    "/compact — 压缩当前会话上下文",
-    "/preset [id] — 查看默认人格；带 id 时切换（别名 /persona，仅管理员）",
-    "/model [provider/id|default] — 查看当前与默认模型；切换默认模型（仅管理员）",
-    "/workspace <绝对路径或 ~/路径> — 切换当前聊天工作区（仅管理员）",
-    "/workspace default — 回到 Bot 默认工作区",
-    "/history [1-30] — 查看当前会话最近消息，默认 10 条",
-  ];
+function helpText(specs: readonly CommandSpec[] = COMMAND_SPECS): string {
+  const lines = ["可用命令："];
+
+  for (const spec of specs) {
+    const usage = spec.usage === undefined ? spec.name : `${spec.name} ${spec.usage}`;
+    const admin = spec.adminOnly === true ? "（仅管理员）" : "";
+    // /preset 的别名不在面板里，只在帮助文本里说明。
+    const alias = spec.name === "/preset" ? "，别名 /persona" : "";
+    lines.push(`${usage} — ${spec.description}${admin}${alias}`);
+  }
 
   return lines.join("\n");
 }

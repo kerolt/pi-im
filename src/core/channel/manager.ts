@@ -2,6 +2,8 @@ import type { ResolvedCredentials } from "../config/credentials.js";
 import type {
   ChannelAdapter,
   ChannelAdapterFactory,
+  ChannelCommandPanelReport,
+  ChannelCommandSpec,
   ChannelConnectionState,
   ChannelCredentials,
   ChannelProbeResult,
@@ -19,6 +21,8 @@ export interface ChannelManagerOptions {
   registry: ReadonlyMap<string, ChannelAdapterFactory>;
   onInboundMessage: (message: InboundMessage) => Promise<void>;
   onInteractionAnswer: (answer: InteractionAnswer) => Promise<InteractionAnswerOutcome>;
+  /** 渠道原生命令面板要展示的命令；为空时不同步。 */
+  commands?: readonly ChannelCommandSpec[];
 }
 
 /** 渠道运行状态，控制接口与状态输出使用。 */
@@ -27,6 +31,10 @@ export interface ChannelRuntimeStatus {
   channel: string;
   state: ChannelConnectionState;
   detail?: string;
+  /** 最近一次成功的面板对账结果。 */
+  commands?: ChannelCommandPanelReport;
+  /** 最近一次面板同步失败的原因。 */
+  commandPanelError?: string;
   updatedAt: string;
 }
 
@@ -40,6 +48,8 @@ export class ChannelManager {
   #credentials: ResolvedCredentials;
   readonly #registry: ReadonlyMap<string, ChannelAdapterFactory>;
   readonly #adapters = new Map<string, ChannelAdapter>();
+  /** 每个 Bot 最近一次面板同步结果，键在适配器建立后写入。 */
+  readonly #panels = new Map<string, PanelState>();
   #started = false;
 
   constructor(options: ChannelManagerOptions) {
@@ -81,17 +91,42 @@ export class ChannelManager {
         }
 
         const adapter = factory.create(bot, credentials);
-        await adapter.start({
-          bot,
-          credentials,
-          onInboundMessage: this.#options.onInboundMessage,
-          onInteractionAnswer: this.#options.onInteractionAnswer,
-        });
-        this.#adapters.set(bot.id, adapter);
+        await this.#activate(bot, credentials, adapter);
       }
     } catch (error) {
       await this.stop();
       throw error;
+    }
+  }
+
+  /** 启动适配器并在连接成功后同步原生命令面板。 */
+  async #activate(
+    bot: Bot,
+    credentials: ChannelCredentials,
+    adapter: ChannelAdapter,
+  ): Promise<void> {
+    await adapter.start({
+      bot,
+      credentials,
+      onInboundMessage: this.#options.onInboundMessage,
+      onInteractionAnswer: this.#options.onInteractionAnswer,
+    });
+    this.#adapters.set(bot.id, adapter);
+    await this.#publishCommands(bot, adapter);
+  }
+
+  /** 面板同步为尽力而为：失败只记录，不改变连接状态。 */
+  async #publishCommands(bot: Bot, adapter: ChannelAdapter): Promise<void> {
+    const commands = this.#options.commands ?? [];
+
+    if (adapter.syncCommands === undefined || commands.length === 0) {
+      return;
+    }
+
+    try {
+      this.#panels.set(bot.id, { report: await adapter.syncCommands(commands) });
+    } catch (error) {
+      this.#panels.set(bot.id, { error: messageOf(error) });
     }
   }
 
@@ -124,7 +159,7 @@ export class ChannelManager {
     const existing = this.#adapters.get(bot.id);
 
     if (existing !== undefined) {
-      return statusOf(bot.id, existing);
+      return statusOf(bot.id, existing, this.#panels.get(bot.id));
     }
 
     const factory = this.#requireFactory(bot);
@@ -132,19 +167,12 @@ export class ChannelManager {
     const adapter = factory.create(bot, credentials);
 
     try {
-      await adapter.start({
-        bot,
-        credentials,
-        onInboundMessage: this.#options.onInboundMessage,
-        onInteractionAnswer: this.#options.onInteractionAnswer,
-      });
+      await this.#activate(bot, credentials, adapter);
     } catch (error) {
       throw new ChannelError(`Bot ${bot.id} 连接失败：${messageOf(error)}`, { kind: "upstream" });
     }
 
-    this.#adapters.set(bot.id, adapter);
-
-    return statusOf(bot.id, adapter);
+    return statusOf(bot.id, adapter, this.#panels.get(bot.id));
   }
 
   /** 断开一个 Bot 的渠道；未连接时幂等返回未连接状态。 */
@@ -232,11 +260,22 @@ export class ChannelManager {
   }
 
   statuses(): ChannelRuntimeStatus[] {
-    return [...this.#adapters.entries()].map(([botId, adapter]) => statusOf(botId, adapter));
+    return [...this.#adapters.entries()].map(([botId, adapter]) =>
+      statusOf(botId, adapter, this.#panels.get(botId)),
+    );
   }
 }
 
-function statusOf(botId: string, adapter: ChannelAdapter): ChannelRuntimeStatus {
+interface PanelState {
+  report?: ChannelCommandPanelReport;
+  error?: string;
+}
+
+function statusOf(
+  botId: string,
+  adapter: ChannelAdapter,
+  panel: PanelState | undefined,
+): ChannelRuntimeStatus {
   const status = adapter.status();
 
   return {
@@ -244,6 +283,8 @@ function statusOf(botId: string, adapter: ChannelAdapter): ChannelRuntimeStatus 
     channel: adapter.capabilities.channel,
     state: status.state,
     ...(status.detail === undefined ? {} : { detail: status.detail }),
+    ...(panel?.report === undefined ? {} : { commands: panel.report }),
+    ...(panel?.error === undefined ? {} : { commandPanelError: panel.error }),
     updatedAt: status.updatedAt,
   };
 }

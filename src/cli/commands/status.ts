@@ -1,7 +1,7 @@
 import type { StatusResponse } from "../../core/control/types.js";
 import { controlRequest } from "../client.js";
 import { printJson } from "../io.js";
-import type { ControlCommandOptions } from "./common.js";
+import { type ControlCommandOptions, commandPanelSummary } from "./common.js";
 
 export async function statusCommand(options: ControlCommandOptions): Promise<void> {
   const status = await controlRequest<StatusResponse>(options.socketPath, "/v1/status");
@@ -22,6 +22,13 @@ export async function statusCommand(options: ControlCommandOptions): Promise<voi
   io.stdout(`网关：运行中，pid ${status.gateway.pid}`);
   io.stdout(`启动时间：${status.gateway.startedAt}`);
   io.stdout(`渠道：${channels === "" ? "无" : channels}`);
+
+  for (const channel of status.channels) {
+    const panel = commandPanelSummary(channel);
+
+    if (panel !== undefined) io.stdout(`命令面板（${channel.botId}）：${panel}`);
+  }
+
   io.stdout(`队列：${queue}`);
   io.stdout(
     `数据库：schema v${status.database.schemaVersion}，journal ${status.database.journalMode}`,

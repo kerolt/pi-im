@@ -130,6 +130,16 @@ sequenceDiagram
     Delivery->>DB: 保存投递回执
 ```
 
+## 命令面板
+
+控制命令清单只在 `core/contracts/commands.ts` 定义一次，`/help` 文本与渠道原生命令面板共用同一份描述。`ChannelAdapter` 提供可选的 `syncCommands(commands)`，与 `probe?()` 一样挂在适配器上，不进入由路由使用的必需接口。
+
+`ChannelManager` 在适配器启动成功后调用它；`start()` 与运行期 `connect()` 共用同一个私有激活方法，因此启动、手动连接和 `POST /v1/reload` 加入的新 Bot 都会触发。管理器不传清单时不调用，渠道不实现该方法时跳过。
+
+面板同步为尽力而为：成功时 `ChannelRuntimeStatus.commands` 携带新增、更新、删除与失败名单，失败时 `commandPanelError` 携带原因，两者都不改变 `state`。渠道管理器只在内存中保留最近一次结果，不写入状态库。
+
+飞书实现把传输层四个方法适配成窄端口，由 `reconcileSlashPanel()` 做纯函数对账：缺少的创建，描述不同的按 `command_id` 更新，清单外的删除；单条失败继续，列表读取失败抛出。命令名前导斜杠在提交前去掉，平台只接受裸名字。
+
 ## 会话模型
 
 会话路由键由以下字段组成：

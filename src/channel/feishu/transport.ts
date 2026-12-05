@@ -37,6 +37,16 @@ export interface FeishuBotInfo {
   name?: string;
 }
 
+/** 平台已注册的一条面板命令。 */
+export interface FeishuSlashCommand {
+  command: string;
+  commandId: string;
+  description?: string;
+}
+
+/** 应用级命令面板接口，SDK 没有对应的类型方法。 */
+const SLASH_COMMAND_API = "/open-apis/application/v7/app_slash_commands";
+
 /**
  * 飞书传输层边界。生产环境始终包装官方 `LarkChannel`，
  * 测试不注入替代实现。
@@ -61,6 +71,14 @@ export interface FeishuTransport {
   botOpenId(): string | undefined;
   /** 用最小权限接口读取机器人自身信息，校验凭据与网络。 */
   probeBot(): Promise<FeishuBotInfo>;
+  /** 读取应用级命令面板的全部条目。 */
+  listSlashCommands(): Promise<FeishuSlashCommand[]>;
+  /** 新建一条面板命令，`command` 不带前导斜杠。 */
+  createSlashCommand(command: string, description: string): Promise<void>;
+  /** 按 command_id 更新面板命令的说明文字。 */
+  updateSlashCommandDescription(commandId: string, description: string): Promise<void>;
+  /** 按 command_id 删除面板命令。 */
+  deleteSlashCommand(commandId: string): Promise<void>;
   connectionState?(): string | undefined;
 }
 
@@ -149,8 +167,96 @@ export function wrapLarkChannel(channel: LarkChannel): FeishuTransport {
       }),
     updateCard: (messageId, card) =>
       withTransportError("飞书更新卡片", () => channel.updateCard(messageId, card)),
+    listSlashCommands: () =>
+      withTransportError("飞书读取命令面板", async () => {
+        const response = await channel.rawClient.request<unknown>({
+          url: SLASH_COMMAND_API,
+          method: "GET",
+        });
+        const data = slashCommandData(response, "读取命令面板");
+        const items = Array.isArray(data.items) ? data.items : [];
+
+        return items.flatMap((item) => {
+          const command = slashCommandOf(item);
+
+          return command === undefined ? [] : [command];
+        });
+      }),
+    createSlashCommand: (command, description) =>
+      withTransportError("飞书创建面板命令", async () => {
+        const response = await channel.rawClient.request<unknown>({
+          url: SLASH_COMMAND_API,
+          method: "POST",
+          data: { command, description: { default_value: description } },
+        });
+        slashCommandData(response, "创建面板命令");
+      }),
+    updateSlashCommandDescription: (commandId, description) =>
+      withTransportError("飞书更新面板命令", async () => {
+        const response = await channel.rawClient.request<unknown>({
+          url: `${SLASH_COMMAND_API}/${encodeURIComponent(commandId)}`,
+          method: "PATCH",
+          data: { description: { default_value: description } },
+        });
+        slashCommandData(response, "更新面板命令");
+      }),
+    deleteSlashCommand: (commandId) =>
+      withTransportError("飞书删除面板命令", async () => {
+        const response = await channel.rawClient.request<unknown>({
+          url: `${SLASH_COMMAND_API}/${encodeURIComponent(commandId)}`,
+          method: "DELETE",
+        });
+        slashCommandData(response, "删除面板命令");
+      }),
     connectionState: () => channel.getConnectionStatus()?.state,
   };
+}
+
+/**
+ * 面板接口的响应体。平台把业务错误放在 `code` 与 `msg` 里，
+ * HTTP 正常时也要检查；成功时数据在 `data` 中。
+ */
+function slashCommandData(response: unknown, action: string): Record<string, unknown> {
+  const body = recordOf(response);
+
+  if (body === undefined) {
+    throw new FeishuTransportError(`${action}失败：飞书返回了无法解析的响应`);
+  }
+
+  const code = body.code;
+
+  if (typeof code === "number" && code !== 0) {
+    const detail = stringOf(body.msg) ?? "未知错误";
+
+    throw new FeishuTransportError(`${action}失败：${detail}（平台码 ${code}）`, { code });
+  }
+
+  return recordOf(body.data) ?? body;
+}
+
+/** 把平台返回的一条面板命令转换为内部结构，缺字段时丢弃。 */
+function slashCommandOf(item: unknown): FeishuSlashCommand | undefined {
+  const record = recordOf(item);
+  const command = stringOf(record?.command);
+  const commandId = stringOf(record?.command_id);
+
+  if (command === undefined || commandId === undefined) {
+    return undefined;
+  }
+
+  const description = stringOf(recordOf(record?.description)?.default_value);
+
+  return { command, commandId, ...(description === undefined ? {} : { description }) };
+}
+
+function recordOf(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null
+    ? (value as Record<string, unknown>)
+    : undefined;
+}
+
+function stringOf(value: unknown): string | undefined {
+  return typeof value === "string" && value !== "" ? value : undefined;
 }
 
 /** HTTP 客户端可能直接返回响应体，也可能包在 `data` 中。 */

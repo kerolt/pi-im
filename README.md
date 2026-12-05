@@ -82,7 +82,7 @@ tests/
 | `contracts/message.ts` | `InboundMessage`、`OutboundMessage` |
 | `contracts/blocks.ts` | 文本、图片、文件与交互内容块 |
 | `contracts/target.ts` | `DeliveryTarget` 与会话路由键 |
-| `contracts/delivery.ts` | `DeliveryReceipt`、`DeliveryUpdate` |
+| `contracts/delivery.ts` | `DeliveryReceipt` |
 | `contracts/interaction.ts` | `InteractionRequest`、回答与回答记录 |
 | `contracts/channel.ts` | `ChannelAdapter`、渠道能力、连接状态与投递前检查 |
 | `domain/bot.ts` | `Bot`、访问策略与忙碌策略 |
@@ -188,7 +188,9 @@ Frontmatter 保存 `id`、`name` 和可选的 `description`，正文是人格系
 
 `ChannelManager` 按静态工厂和启用的 Bot 创建渠道适配器，传递 Bot、凭据、入站回调与交互回调，汇总真实连接状态，并在停止时逆序关闭所有适配器。CLI composition 注册飞书工厂；测试与无渠道场景可以使用空注册表。
 
-飞书适配器使用官方 `@larksuiteoapi/node-sdk` 1.77.0 的 `createLarkChannel()`：凭据字段为 `appId` 与 `appSecret`，关闭 SDK 会话队列，策略接收全部消息，并启用原始事件；`outbound.retry.maxAttempts` 设为 1，遵守结果未知时不重发。入站使用 SDK 标准化结果，覆盖文本、图片、文件、@、话题、回复与命令；聊天附件通过 `im.v1.messageResource.get` 以入站消息 ID 与 fileKey 读取，写入 `<dataDir>/media/<botId>`（目录 `0700`、文件 `0600`），媒体类型通过 `file-type` 识别，文件名只使用经过处理的平台输入。群聊回复会通过真实 API 读取被回复消息，确认发送者为当前 Bot；无法确认时仍会检查 @机器人，同时 @ 与引用其他成员时识别为 `mention`。出站支持 Markdown、图片、文件与流式卡片；部分成功时返回 `unknown` 回执并保留已发出的平台消息 ID。
+飞书适配器使用官方 `@larksuiteoapi/node-sdk` 1.77.0 的 `createLarkChannel()`：凭据字段为 `appId` 与 `appSecret`，关闭 SDK 会话队列，策略接收全部消息，并启用原始事件；`outbound.retry.maxAttempts` 设为 1，遵守结果未知时不重发。
+
+适配器实现可选的 `syncCommands()`，通过 `channel.rawClient.request` 调用应用级接口 `/open-apis/application/v7/app_slash_commands`，把网关支持的命令对账到客户端输入 `/` 时展示的面板。接口按 `command`、`command_id` 与 `description.default_value` 返回条目，没有分页参数，单个应用最多 100 条命令。命令名不带前导斜杠，同名重复时平台返回平台码 40000000。对账规则：清单里缺少的创建，描述不同的按 `command_id` 更新，平台上有而清单没有的删除；单条失败不中断整轮。入站使用 SDK 标准化结果，覆盖文本、图片、文件、@、话题、回复与命令；聊天附件通过 `im.v1.messageResource.get` 以入站消息 ID 与 fileKey 读取，写入 `<dataDir>/media/<botId>`（目录 `0700`、文件 `0600`），媒体类型通过 `file-type` 识别，文件名只使用经过处理的平台输入。群聊回复会通过真实 API 读取被回复消息，确认发送者为当前 Bot；无法确认时仍会检查 @机器人，同时 @ 与引用其他成员时识别为 `mention`。出站支持 Markdown、图片、文件与流式卡片；部分成功时返回 `unknown` 回执并保留已发出的平台消息 ID。
 
 入站同时保留平台消息 ID（`messageId`）与被引用消息 ID（`replyToMessageId`）。话题回复使用入站消息 ID 作为合法锚点并设置 `replyInThread`，首块与后续内容都留在原话题内；非话题消息只有第一块引用目标消息。
 
@@ -198,7 +200,7 @@ Frontmatter 保存 `id`、`name` 和可选的 `description`，正文是人格系
 
 网关将接收与调度拆开：启动时先允许持久接收并恢复状态库，投递绑定、渠道启动成功后才唤醒恢复队列；停止时先关闭入站与新任务领取，等待正在执行的任务及其投递完成，再断开渠道并关闭状态库。
 
-控制接口的 `status.channels` 返回渠道管理器汇总的真实状态。
+控制接口的 `status.channels` 返回渠道管理器汇总的真实状态。渠道项在发生过面板同步时附带 `commands`（新增、更新、删除与失败名单）或 `commandPanelError`，两者都不改变 `state`。
 
 测试使用真实 SDK 标准化、真实临时媒体文件、真实 SQLite、真实 `StreamCommandQueue` 与真实 Gateway 事件；入站与出站只测试纯转换，不注入传输替身。真实连接测试在设置 `PI_IM_FEISHU_APP_ID` 与 `PI_IM_FEISHU_APP_SECRET` 前保持跳过，不伪造连接成功。
 
@@ -333,7 +335,11 @@ git push origin v0.1.0
 
 ## 文档
 
-Bot onboarding 使用 `pi-im bot add` 的扫码入口。终端显示二维码和注册链接，扫码后由官方 `registerApp` 创建飞书或 Lark 应用。扫码用户成为管理员和私聊用户。真实扫码完成后，需要在飞书开发者后台确认长连接订阅和版本发布状态。
+Bot onboarding 使用 `pi-im bot add` 的扫码入口。终端显示二维码和注册链接，扫码后由官方 `registerApp` 创建飞书或 Lark 应用。扫码用户成为管理员和私聊用户。确认页会预填消息收发需要的权限，以及命令面板需要的 `application:app_slash_command:read` 与 `application:app_slash_command:write`；是否授予由用户在该页面决定。真实扫码完成后，需要在飞书开发者后台确认长连接订阅和版本发布状态。
+
+已有应用需要这两个 scope 时，由用户自行在开发者后台的应用权限里添加。没有权限时面板同步失败只记录在渠道状态里，手打命令与消息收发不受影响。
+
+命令面板写入后，飞书客户端约 3 到 5 分钟才显示新内容，重启客户端立即生效。
 
 Bot 默认工作区为 `PI_IM_WORKSPACE` 或 `$HOME/.pi/im`。`PI_IM_DATA_DIR` 和全局 `--data-dir` 控制 pi-im 数据目录，`PI_CODING_AGENT_DIR` 和 `--agent-dir` 继续控制 Pi 共享目录。运行中的服务可以通过 `POST /v1/reload` 读取新 Bot，聊天可以使用 `/workspace` 设置工作区覆盖。
 
