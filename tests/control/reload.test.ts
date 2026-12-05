@@ -121,7 +121,7 @@ describe("POST /v1/reload", () => {
     expect(second).toEqual(first);
   });
 
-  it("已有 Bot 的修改需要重启，重载不改动它", async () => {
+  it("已有 Bot 的修改在重载后生效", async () => {
     await withDataDirLock(fixture.paths.dataDir, async () => {
       const config = await readPiImConfigOrDefault(fixture.paths.configPath);
       const renamed = config.bots.map((bot) => ({ ...bot, name: "改名后的机器人" }));
@@ -129,12 +129,38 @@ describe("POST /v1/reload", () => {
       await writePiImConfigAtomic(fixture.paths.configPath, { ...config, bots: renamed });
     });
 
-    expect(await reload()).toEqual({ bots: [], personas: [] });
+    const result = await reload();
+
+    expect(result.bots).toMatchObject([{ id: "support-bot", updated: true }]);
 
     const bots = await controlRequest<BotSummary[]>(runtime.socketPath, "/v1/bots");
     const support = bots.find((bot) => bot.id === "support-bot");
 
-    expect(support?.name).toBe("支持机器人");
+    expect(support?.name).toBe("改名后的机器人");
+  });
+
+  it("凭据变化时重建连接，失败原因写入结果", async () => {
+    const credentials = await readCredentialsFile(fixture.paths.credentialsPath);
+
+    await writeCredentialsFile(fixture.paths.credentialsPath, {
+      ...credentials,
+      credentials: {
+        ...credentials.credentials,
+        "feishu-support": { appId: "test-app", appSecret: "rotated-secret" },
+      },
+    });
+
+    const result = await reload();
+
+    expect(result.bots).toMatchObject([{ id: "support-bot", state: "failed", updated: true }]);
+    expect(result.bots[0]?.error).toContain("渠道未注册");
+  });
+
+  it("未变化的 Bot 不重复处理", async () => {
+    await addBotOnDisk();
+    await reload();
+
+    expect(await reload()).toEqual({ bots: [], personas: [] });
   });
 
   it("拒绝请求体", async () => {

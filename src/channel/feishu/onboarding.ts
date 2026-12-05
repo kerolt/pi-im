@@ -18,11 +18,16 @@ export const feishuOnboarding: ChannelOnboarding = {
   channel: "feishu",
   label: "飞书 / Lark",
   connectionHint: "如果机器人收不到消息，请在开发者后台确认长连接订阅和版本发布状态。",
+  applicationIdOf(credentials) {
+    const appId = credentials.appId;
+
+    return typeof appId === "string" ? appId : undefined;
+  },
   async register({ signal, onQRCodeReady, onStatusChange }) {
     let switchedToLark = false;
+    // 不传 createOnly，落地页同时提供创建新应用与选择已有应用两个入口。
     const registration = await registerApp({
       signal,
-      createOnly: true,
       source: "pi-im",
       appPreset: { name: "Pi IM 机器人", desc: "通过 pi-im 接入的消息机器人" },
       addons: {
@@ -49,6 +54,7 @@ export const feishuOnboarding: ChannelOnboarding = {
     const tenantBrand = switchedToLark ? "lark" : (userInfo?.tenant_brand ?? "feishu");
     return {
       credentials: { appId, appSecret, ...(tenantBrand === "lark" ? { tenantBrand } : {}) },
+      applicationId: appId,
       scanUserOpenId,
       tenantBrand,
       suggestedBotId: `feishu-${appId.slice(-6).toLowerCase()}`,

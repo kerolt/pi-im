@@ -78,7 +78,7 @@ Pi 扩展的 `ctx.ui.select`、`ctx.ui.confirm` 与 `ctx.ui.input` 会转成聊�
 
 面板同步失败不影响消息收发，手打命令照旧执行；结果只写入渠道状态：成功时为 `commands`（新增、更新、删除与失败名单），失败时为 `commandPanelError`。`pi-im status` 每个渠道多一行面板结果，`pi-im bot connect` 成功输出后追加一行“命令面板：新增 N 条……”。
 
-面板需要应用的 `application:app_slash_command:read` 与 `application:app_slash_command:write` 权限。扫码创建应用时确认页会预填这两项；已有应用由用户自行在开发者后台添加，没有权限时面板同步失败只写入 `commandPanelError`。
+面板需要应用的 `application:app_slash_command:read` 与 `application:app_slash_command:write` 权限。扫码添加应用时确认页会预填这两项，选择已有应用时同样展示补齐差异；没有走扫码入口的应用由用户自行在开发者后台添加，没有权限时面板同步失败只写入 `commandPanelError`。
 
 飞书客户端对面板有本地缓存，写入后约 3 到 5 分钟才可见，重启客户端立即生效。
 
@@ -88,9 +88,8 @@ Pi 扩展的 `ctx.ui.select`、`ctx.ui.confirm` 与 `ctx.ui.input` 会转成聊�
 |---|---|
 | `pi-im bot list` | 列出机器人 |
 | `pi-im bot show <id>` | 查看机器人配置 |
-| `pi-im bot add` | 添加机器人 |
+| `pi-im bot add` | 扫码添加机器人；同一应用再次扫码时改写已绑定 Bot 的凭据 |
 | `pi-im bot remove <id>` | 移除机器人 |
-| `pi-im bot update <id>` | 修改模型、工作区、人格和访问策略 |
 | `pi-im bot connect <id>` | 运行期连接该 Bot 的渠道 |
 | `pi-im bot disconnect <id>` | 运行期断开该 Bot 的渠道 |
 | `pi-im bot test <id>` | 用真实凭据与网络检查连接 |
@@ -103,7 +102,7 @@ Bot 配置包含渠道、凭据引用、默认 PersonaPreset、模型、工作�
 
 错误分类：Bot 不存在 404；Bot 停用、渠道工厂未注册、缺少凭据 409；平台调用失败 502。`bot test` 使用最小权限接口（读取机器人自身信息）做一次真实调用，成功返回 `{ ok: true, detail }`；失败作为 502 返回平台错误码与说明，CLI 退出码非零。
 
-运行期连接不修改 `config.json`：重启后回到启动时的启用状态；需要永久变更时使用 `bot update`。
+运行期连接不修改 `config.json`：重启后回到启动时的启用状态；需要永久变更时直接编辑 `config.json` 再重载。
 
 ## PersonaPreset
 
@@ -134,18 +133,18 @@ Bot 配置包含渠道、凭据引用、默认 PersonaPreset、模型、工作�
 
 ## 管理命令的输入与生效时机
 
-Bot 与 PersonaPreset 的写命令使用文件输入：
+只有 PersonaPreset 的写命令使用文件输入：
 
 | 命令 | 输入 |
 |---|---|
-| `pi-im bot add --file <json>` | 完整 Bot JSON，可用 `--workspace` 指定工作区 |
-| `pi-im bot update <id> --file <json>` | 完整 Bot JSON，ID 必须与目标一致，可用 `--credentials` 提供凭据 |
 | `pi-im persona create --file <md>` | Markdown Frontmatter |
 | `pi-im persona update <id> --file <md>` | Markdown Frontmatter，ID 必须与目标一致 |
 
-配置和人格以原子替换方式写入，同一数据目录的写命令通过配置锁串行执行。进程异常退出后，配置锁可在过期时回收。空目录可以直接完成首次配置。扫码添加会写入新凭据，并调用 `POST /v1/reload` 让运行中的服务立即加载新 Bot；文件入口使用凭据文件中已有的引用，`bot update --credentials` 用文件提供凭据值。写入后凭据文件保持 `0600`。
+Bot 的完整定义只存在于 `config.json`，CLI 不接收 Bot 定义文件与凭据文件。模型、工作区、访问策略这类字段由 agent 直接编辑 `config.json`，再调用 `POST /v1/reload` 应用。
 
-写命令修改持久配置，由下一次 `pi-im run` 加载生效；扫码添加除外，它会请求运行中的服务立即加载新 Bot。运行中的进程继续使用启动时的配置与人格快照。`list` 与 `show` 优先查询运行中的控制服务，仅当控制服务未运行时读取磁盘配置，因此可以在启动前完成首次配置与核验。
+配置和人格以原子替换方式写入，同一数据目录的写命令通过配置锁串行执行。进程异常退出后，配置锁可在过期时回收。空目录可以直接完成首次配置。扫码添加与重绑会写入新凭据值，并调用 `POST /v1/reload` 让运行中的服务立即加载；写入后凭据文件保持 `0600`。
+
+写命令修改持久配置，由下一次 `pi-im run` 加载生效；`POST /v1/reload` 立即合入新 Bot、新人格与配置改动，渠道定义或凭据变化时重建连接。`list` 与 `show` 优先查询运行中的控制服务，仅当控制服务未运行时读取磁盘配置，因此可以在启动前完成首次配置与核验。
 
 ## 主动投递
 
@@ -165,10 +164,12 @@ Bot 与 PersonaPreset 的写命令使用文件输入：
 
 ## Bot onboarding 与工作区
 
-`pi-im bot add` 不带 `--file` 时进入渠道 onboarding。当前注册表提供 `feishu`，终端展示二维码和注册链接，扫码后由官方 SDK 创建应用并返回 `appId`、`appSecret` 与扫码用户 `open_id`。扫码用户会写入 `admins` 和 `directUsers`。扫码路径不支持 `--json`。
+`pi-im bot add` 进入渠道 onboarding。当前注册表提供 `feishu`，终端展示二维码和注册链接，扫码后由官方 SDK 的确认页创建新应用或选择已有应用，返回所选应用的 `appId`、`appSecret` 与扫码用户 `open_id`。选择已有应用时，确认页展示本次 `addons` 带来的权限、事件与回调差异，由用户重新授权。扫码用户会写入 `admins` 和 `directUsers`。
 
-`bot add --file <path>` 保留文件入口。`--workspace` 可用于扫码和文件入口，并覆盖文件中的工作区。`--file` 与 `--channel`、`--bot-id`、`--name`、`--persona`、`--credentials` 同时出现时报错。文件入口使用数据目录中已有的凭据引用，省略 `workspace` 时使用默认工作区。新 Bot 默认工作区为 `PI_IM_WORKSPACE`、`$HOME/.pi/im`，运行期工作区覆盖由聊天命令 `/workspace` 写入状态库。
+选中的应用已经绑定过 Bot 时，凭据里的 `appId` 与扫码结果一致，`bot add` 走重绑：把新凭据写到那个 Bot 的凭据引用上，把扫码人补进白名单，然后用 `POST /v1/reload` 重建连接。没有匹配的 Bot 时才进入新建流程。
+
+新建走终端交互：`--channel` 选择渠道，`--bot-id`、`--name`、`--persona` 跳过对应的提问，`--workspace` 覆盖默认工作区。新 Bot 默认工作区为 `PI_IM_WORKSPACE`、`$HOME/.pi/im`，运行期工作区覆盖由聊天命令 `/workspace` 写入状态库。
 
 共享 Pi 目录继续由 `PI_CODING_AGENT_DIR` 和 `--agent-dir` 控制。pi-im 数据目录由 `PI_IM_DATA_DIR` 和全局 `--data-dir` 控制，默认是 `<agentDir>/im`。服务安装和卸载要求使用默认数据目录。
 
-`POST /v1/reload` 会读取配置、凭据和人格目录，只加入新 Bot 与新人格，并自动连接新 Bot。连接失败会写入响应结果，配置已经写入磁盘。`/workspace`、`/new` 和 `session unbind` 会管理聊天工作区覆盖。会话列表和状态输出包含当前工作区。
+`POST /v1/reload` 会读取配置、凭据和人格目录，合入新 Bot、新人格与配置改动；已存在 Bot 的定义被替换，渠道定义或凭据变化时重建连接，失败会写入响应结果。`/workspace`、`/new` 和 `session unbind` 会管理聊天工作区覆盖。会话列表和状态输出包含当前工作区。

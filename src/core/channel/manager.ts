@@ -259,6 +259,19 @@ export class ChannelManager {
     this.#credentials = { ...this.#credentials, [bot.credentialRef]: credentials };
   }
 
+  /** 用配置文件中的定义与凭据替换已加入的 Bot，不改变连接状态。 */
+  updateBot(bot: Bot, credentials: ChannelCredentials): void {
+    this.#bots.set(bot.id, bot);
+    this.#credentials = { ...this.#credentials, [bot.credentialRef]: credentials };
+  }
+
+  /** 当前 Bot 正在使用的凭据，未加入时返回 undefined。 */
+  credentialFor(botId: string): ChannelCredentials | undefined {
+    const bot = this.#bots.get(botId);
+
+    return bot === undefined ? undefined : this.#credentials[bot.credentialRef];
+  }
+
   statuses(): ChannelRuntimeStatus[] {
     return [...this.#adapters.entries()].map(([botId, adapter]) =>
       statusOf(botId, adapter, this.#panels.get(botId)),

@@ -68,25 +68,29 @@ export class ControlService {
     this.#reload = options.reload;
   }
 
+  /**
+   * 把重载后的快照合入控制服务：已有 Bot 用新定义替换，
+   * 不在快照中的 Bot 保持原样。
+   */
   replaceSnapshot(
     config: PiImConfig,
     personas: ReadonlyMap<string, PersonaPreset>,
     credentials: ResolvedCredentials,
   ): void {
-    const existingBots = new Set(this.#config.bots.map((bot) => bot.id));
-    const addedBots = config.bots.filter((bot) => !existingBots.has(bot.id));
-    this.#config = { ...this.#config, bots: [...this.#config.bots, ...addedBots] };
+    const existing = new Set(this.#config.bots.map((bot) => bot.id));
+    const incoming = new Map(config.bots.map((bot) => [bot.id, bot]));
+    const bots = this.#config.bots.map((bot) => incoming.get(bot.id) ?? bot);
+
+    for (const bot of config.bots) {
+      if (!existing.has(bot.id)) bots.push(bot);
+    }
+
     const mergedPersonas = new Map(this.#personas);
-    for (const [id, persona] of personas) {
-      if (!mergedPersonas.has(id)) mergedPersonas.set(id, persona);
-    }
+    for (const [id, persona] of personas) mergedPersonas.set(id, persona);
+
+    this.#config = { ...this.#config, bots };
     this.#personas = mergedPersonas;
-    const mergedCredentials = { ...this.#credentials };
-    for (const bot of addedBots) {
-      const credential = credentials[bot.credentialRef];
-      if (credential !== undefined) mergedCredentials[bot.credentialRef] = credential;
-    }
-    this.#credentials = mergedCredentials;
+    this.#credentials = { ...this.#credentials, ...credentials };
   }
 
   async reload(): Promise<ReloadResult> {

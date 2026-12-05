@@ -234,7 +234,7 @@ CLI 通过 Unix Domain Socket 发送 HTTP/JSON 请求。Socket 只允许当前�
 
 工作区覆盖保存在 SQLite 的 `target_workspaces` 表中。Bot 默认工作区来自 `PI_IM_WORKSPACE` 或 `$HOME/.pi/im`。`/workspace <绝对路径或 ~/路径>` 只允许管理员执行，`/workspace default` 清除覆盖，`/new` 和 `session unbind` 同时清除会话覆盖。
 
-`POST /v1/reload` 由控制服务按顺序读取新配置，加入新人格和新 Bot，并调用渠道管理器连接新 Bot。扫码 onboarding 完成后，CLI 会调用这个接口。
+`POST /v1/reload` 由控制服务按顺序读取新配置，加入新人格与新 Bot，用配置文件中的定义替换已加入的 Bot，并在渠道定义或凭据变化时断开后重连。扫码 onboarding 完成后，CLI 会调用这个接口。
 
 ## 构建与运行
 

@@ -4,7 +4,7 @@ import { loadCredentials } from "../core/config/credentials.js";
 import { type PiImPaths, resolvePiImPaths } from "../core/config/paths.js";
 import { loadPiImConfigMigrating } from "../core/config/store.js";
 import { COMMAND_SPECS } from "../core/contracts/commands.js";
-import type { ChannelAdapterFactory } from "../core/contracts/index.js";
+import type { ChannelAdapterFactory, ChannelCredentials } from "../core/contracts/index.js";
 import {
   acquireRunLock,
   ControlServer,
@@ -14,6 +14,7 @@ import {
 import { ControlService } from "../core/control/service.js";
 import type { ReloadedBot, ReloadResult } from "../core/control/types.js";
 import { DeliveryService } from "../core/delivery/service.js";
+import type { Bot } from "../core/domain/bot.js";
 import { Gateway } from "../core/gateway/gateway.js";
 import { loadPersonas } from "../core/persona/loader.js";
 import { PiRuntime } from "../core/runtime/runtime.js";
@@ -172,7 +173,7 @@ function resolvePaths(agentDir: string | undefined, dataDir: string | undefined)
   return resolvePiImPaths(env);
 }
 
-/** 运行期重载：只合并新增 Bot 与新人格，并自动连接新 Bot。 */
+/** 运行期重载：加入新 Bot、更新已有 Bot，并重建定义或凭据发生变化的渠道。 */
 async function reloadRuntime(
   paths: PiImPaths,
   service: ControlService | undefined,
@@ -189,17 +190,14 @@ async function reloadRuntime(
   const currentPersonas = new Set(activeService.listPersonas().map((persona) => persona.id));
   const addedPersonas = [...personas.keys()].filter((id) => !currentPersonas.has(id));
 
-  for (const id of addedPersonas) {
-    const persona = personas.get(id);
-
-    if (persona !== undefined) activeGateway.addPersona(persona);
+  // 新增的人格与已有人格的内容都刷新，之后新建的会话使用最新版本。
+  for (const persona of personas.values()) {
+    activeGateway.addPersona(persona);
   }
 
   const bots: ReloadedBot[] = [];
 
   for (const bot of config.bots) {
-    if (activeGateway.hasBot(bot.id)) continue;
-
     const persona = personas.get(bot.personaId);
     const credential = credentials[bot.credentialRef];
 
@@ -213,19 +211,51 @@ async function reloadRuntime(
       continue;
     }
 
-    activeGateway.addBot(bot, persona);
-    activeManager.addBot(bot, credential);
+    const previous = activeGateway.getBot(bot.id);
 
-    try {
-      const status = await activeManager.connect(bot.id);
+    if (previous === undefined) {
+      activeGateway.addBot(bot, persona);
+      activeManager.addBot(bot, credential);
+      bots.push(await reloadedBot(activeManager, bot, false));
+      continue;
+    }
 
-      bots.push({ id: bot.id, channel: bot.channel, state: status.state });
-    } catch (error) {
+    const previousCredential = activeManager.credentialFor(bot.id);
+    const reconnect =
+      previous.channel !== bot.channel ||
+      previous.enabled !== bot.enabled ||
+      previous.credentialRef !== bot.credentialRef ||
+      !sameCredentials(previousCredential, credential);
+    const changed = !sameBot(previous, bot);
+
+    if (reconnect && previous.enabled) {
+      try {
+        await activeManager.disconnect(bot.id);
+      } catch (error) {
+        bots.push({
+          id: bot.id,
+          channel: previous.channel,
+          state: "failed",
+          updated: true,
+          error: messageOf(error),
+        });
+        continue;
+      }
+    }
+
+    activeGateway.replaceBot(bot, persona);
+    activeManager.updateBot(bot, credential);
+
+    if (reconnect) {
+      bots.push(await reloadedBot(activeManager, bot, true));
+    } else if (changed) {
+      const status = activeManager.statuses().find((entry) => entry.botId === bot.id);
+
       bots.push({
         id: bot.id,
         channel: bot.channel,
-        state: "failed",
-        error: error instanceof Error ? error.message : String(error),
+        state: status?.state ?? "disconnected",
+        updated: true,
       });
     }
   }
@@ -233,6 +263,68 @@ async function reloadRuntime(
   activeService.replaceSnapshot(config, personas, credentials);
 
   return { bots, personas: addedPersonas };
+}
+
+/** 连接一个仍在启用的 Bot，把失败写进重载结果。 */
+async function reloadedBot(
+  manager: ChannelManager,
+  bot: Bot,
+  updated: boolean,
+): Promise<ReloadedBot> {
+  const head = { id: bot.id, channel: bot.channel, ...(updated ? { updated: true as const } : {}) };
+
+  if (!bot.enabled) {
+    return { ...head, state: "disconnected" };
+  }
+
+  try {
+    const status = await manager.connect(bot.id);
+
+    return { ...head, state: status.state };
+  } catch (error) {
+    return { ...head, state: "failed", error: messageOf(error) };
+  }
+}
+
+/** 逐字段比较两份凭据，判断重载是否需要重建连接。 */
+function sameCredentials(
+  previous: ChannelCredentials | undefined,
+  next: ChannelCredentials,
+): boolean {
+  if (previous === undefined) return false;
+
+  const keys = Object.keys(previous);
+
+  if (keys.length !== Object.keys(next).length) return false;
+
+  return keys.every((key) => previous[key] === next[key]);
+}
+
+/** 比较两份 Bot 定义，判断重载是否改变了配置。 */
+function sameBot(previous: Bot, next: Bot): boolean {
+  return (
+    previous.name === next.name &&
+    previous.channel === next.channel &&
+    previous.credentialRef === next.credentialRef &&
+    previous.personaId === next.personaId &&
+    previous.workspace === next.workspace &&
+    previous.busyStrategy === next.busyStrategy &&
+    previous.enabled === next.enabled &&
+    sameModel(previous, next) &&
+    JSON.stringify(previous.access) === JSON.stringify(next.access)
+  );
+}
+
+function sameModel(previous: Bot, next: Bot): boolean {
+  if (previous.model === undefined || next.model === undefined) {
+    return previous.model === next.model;
+  }
+
+  return previous.model.provider === next.model.provider && previous.model.id === next.model.id;
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 async function stopResources(

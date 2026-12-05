@@ -218,7 +218,7 @@ Frontmatter 保存 `id`、`name` 和可选的 `description`，正文是人格系
 | GET | `/v1/sessions` | 列出会话绑定 |
 | GET | `/v1/turns/unknown` | 列出结果未知的任务 |
 | POST | `/v1/turns/unknown/:id/resolve` | 请求体为 `retry` 或 `discard` |
-| POST | `/v1/reload` | 重读配置、凭据与人格，加入新 Bot 与新人格 |
+| POST | `/v1/reload` | 重读配置、凭据与人格，合入新 Bot、新人格与配置改动 |
 
 CLI 使用 Commander.js，包内提供 `pi-im` 命令：
 
@@ -299,20 +299,19 @@ Pi 扩展通过 `ctx.ui` 发起的 `select`、`confirm` 与 `input` 请求会变
 
 | 命令 | 作用 |
 |---|---|
-| `pi-im bot add [--file <json>] [--workspace <dir>]` | 扫码添加 Bot，或按文件添加 |
-| `pi-im bot update <id> --file <json> [--credentials <json>]` | 用完整定义覆盖 Bot |
+| `pi-im bot add [--channel <id>] [--bot-id <id>] [--name <name>] [--persona <id>] [--workspace <dir>]` | 扫码添加 Bot；同一个应用再次扫码时改写已绑定 Bot 的凭据 |
 | `pi-im bot remove <id>` | 删除 Bot 配置 |
 | `pi-im persona create --file <md>` | 创建 PersonaPreset |
 | `pi-im persona update <id> --file <md>` | 用完整定义覆盖 PersonaPreset |
 | `pi-im persona remove <id>` | 删除 PersonaPreset |
 
-Bot 输入是完整 Bot JSON，PersonaPreset 输入是 Markdown Frontmatter 文件；两种输入都用现有 TypeBox 校验。`bot update` 要求定义中的 ID 与目标一致；`persona update` 要求 Frontmatter ID 一致。输入文件可以使用任意文件名，写入持久目录时统一按校验后的 ID 命名。文件入口省略 `workspace` 时使用默认工作区，`--workspace` 优先于文件中的取值。
+PersonaPreset 输入是 Markdown Frontmatter 文件，按现有 TypeBox 校验；`persona update` 要求 Frontmatter ID 与目标一致。输入文件可以使用任意文件名，写入持久目录时统一按校验后的 ID 命名。
 
-凭据只从独立 JSON 文件读入，不使用命令行参数，不会出现在进程列表或输出中。`bot update --credentials` 的文件可以是字段对象，也可以是包含单个引用的 `credentials.json` 结构；未提供时使用 `credentials.json` 中已有的引用。`bot add --file` 直接使用 `credentials.json` 中已有的引用，扫码添加会写入新凭据。写入后文件保持 `0600`。删除 Bot 只删除配置，保留凭据与历史会话。删除仍被 Bot 引用的人格会被拒绝。
+Bot 的完整定义只存在于 `config.json`，CLI 不接收 Bot 定义文件。需要批量改动模型、工作区、访问策略这类字段时，直接编辑 `config.json` 再调用 `POST /v1/reload` 或重启服务。凭据只从 `credentials.json` 读入，不会出现在进程列表或输出中；扫码添加与重绑会写入新的凭据值，文件保持 `0600`。删除 Bot 只删除配置，保留凭据与历史会话。删除仍被 Bot 引用的人格会被拒绝。
 
 空目录可以直接完成首次配置。CLI 校验配置后，用同目录的临时文件原子替换目标。多个 CLI 进程通过配置锁串行写入。进程异常退出后，配置锁可在过期时回收。
 
-修改写入持久配置，由下一次 `pi-im run` 加载生效；扫码添加会请求运行中的服务立即加载新 Bot。运行中的进程继续使用启动时的配置快照。`bot list/show` 与 `persona list/show` 优先通过 Unix Socket 查询运行中的进程，只有确认控制服务未运行时才读取磁盘配置，因此首次配置与启动前核验都可以离线完成。
+修改写入持久配置，由下一次 `pi-im run` 加载生效；`POST /v1/reload` 会立即合入新 Bot、新人格与配置改动，并在渠道定义或凭据变化时重建连接。`bot list/show` 与 `persona list/show` 优先通过 Unix Socket 查询运行中的进程，只有确认控制服务未运行时才读取磁盘配置，因此启动前核验可以离线完成。
 
 ## 构建
 
@@ -335,12 +334,12 @@ git push origin v0.1.0
 
 ## 文档
 
-Bot onboarding 使用 `pi-im bot add` 的扫码入口。终端显示二维码和注册链接，扫码后由官方 `registerApp` 创建飞书或 Lark 应用。扫码用户成为管理员和私聊用户。确认页会预填消息收发需要的权限，以及命令面板需要的 `application:app_slash_command:read` 与 `application:app_slash_command:write`；是否授予由用户在该页面决定。真实扫码完成后，需要在飞书开发者后台确认长连接订阅和版本发布状态。
+Bot onboarding 使用 `pi-im bot add` 的扫码入口。终端显示二维码和注册链接，扫码后由官方 `registerApp` 的确认页创建新应用或选择已有应用，返回所选应用的 `appId`、`appSecret` 与扫码用户 `open_id`。扫码用户成为管理员和私聊用户。确认页会预填消息收发需要的权限，以及命令面板需要的 `application:app_slash_command:read` 与 `application:app_slash_command:write`；是否授予由用户在该页面决定。选择已有应用时，确认页展示本次补齐的权限与事件差异，需要用户重新授权，该应用原有的订阅与版本状态由用户自行核对。选中的应用已经绑定过 Bot 时，`bot add` 不再新建机器人，而是把本次扫码得到的凭据写到那个 Bot 的凭据引用上，并把扫码人补进白名单。真实扫码完成后，需要在飞书开发者后台确认长连接订阅和版本发布状态。
 
 已有应用需要这两个 scope 时，由用户自行在开发者后台的应用权限里添加。没有权限时面板同步失败只记录在渠道状态里，手打命令与消息收发不受影响。
 
 命令面板写入后，飞书客户端约 3 到 5 分钟才显示新内容，重启客户端立即生效。
 
-Bot 默认工作区为 `PI_IM_WORKSPACE` 或 `$HOME/.pi/im`。`PI_IM_DATA_DIR` 和全局 `--data-dir` 控制 pi-im 数据目录，`PI_CODING_AGENT_DIR` 和 `--agent-dir` 继续控制 Pi 共享目录。运行中的服务可以通过 `POST /v1/reload` 读取新 Bot，聊天可以使用 `/workspace` 设置工作区覆盖。
+Bot 默认工作区为 `PI_IM_WORKSPACE` 或 `$HOME/.pi/im`。`PI_IM_DATA_DIR` 和全局 `--data-dir` 控制 pi-im 数据目录，`PI_CODING_AGENT_DIR` 和 `--agent-dir` 继续控制 Pi 共享目录。运行中的服务可以通过 `POST /v1/reload` 读取配置改动，聊天可以使用 `/workspace` 设置工作区覆盖。
 
 设计文档位于 `docs/`，其中 `docs/architecture.md` 描述模块边界，`docs/adr/` 记录已接受的技术决定。

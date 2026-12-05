@@ -81,11 +81,13 @@ export interface ResolveUnknownResult {
   targetKey: string;
 }
 
-/** 运行期重载加入的 Bot 及其连接结果。 */
+/** 运行期重载处理的 Bot 及其连接结果。 */
 export interface ReloadedBot {
   id: string;
   channel: string;
   state: ChannelConnectionState;
+  /** 已存在的 Bot 被更新时为 true，新加入时缺省。 */
+  updated?: true;
   error?: string;
 }
 

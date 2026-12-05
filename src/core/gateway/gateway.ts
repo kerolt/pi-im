@@ -233,9 +233,26 @@ export class Gateway {
     return this.#bots.has(id);
   }
 
+  /** 读取当前内存中的 Bot 定义，未加入时返回 undefined。 */
+  getBot(id: string): Bot | undefined {
+    return this.#bots.get(id);
+  }
+
   /** 运行期加入配置文件中的新 Bot。 */
   addBot(bot: Bot, persona: PersonaPreset): void {
     if (this.#bots.has(bot.id)) throw new GatewayError(`Bot 已存在：${bot.id}`);
+
+    if (persona.id !== bot.personaId) {
+      throw new GatewayError(`Bot ${bot.id} 引用的人格与传入人格不一致：${persona.id}`);
+    }
+
+    this.#personas.set(persona.id, persona);
+    this.#bots.set(bot.id, bot);
+  }
+
+  /** 用配置文件中的定义替换已加入的 Bot，保持一致的人格校验。 */
+  replaceBot(bot: Bot, persona: PersonaPreset): void {
+    if (!this.#bots.has(bot.id)) throw new GatewayError(`Bot 未加入：${bot.id}`);
 
     if (persona.id !== bot.personaId) {
       throw new GatewayError(`Bot ${bot.id} 引用的人格与传入人格不一致：${persona.id}`);

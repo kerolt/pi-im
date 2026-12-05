@@ -1,4 +1,4 @@
-import { Command, CommanderError, Option } from "commander";
+import { Command, CommanderError } from "commander";
 import { type PiImPaths, resolvePiImPaths } from "../core/config/paths.js";
 import { controlSocketPath } from "../core/control/paths.js";
 import {
@@ -11,7 +11,6 @@ import {
 import {
   botAddCommand,
   botRemoveCommand,
-  botUpdateCommand,
   personaCreateCommand,
   personaRemoveCommand,
   personaUpdateCommand,
@@ -65,12 +64,12 @@ export async function runCli(argv: readonly string[], io: CliIo = systemIo): Pro
     }).parseAsync([...argv]);
   } catch (error) {
     if (error instanceof CommanderError) {
-      // help 与 version 已由 commander 直接输出，按它的退出码返回。
+      // help 与 version 的退出码由 commander 给出，参数错误统一算作失败。
       if (error.code === "commander.helpDisplayed" || error.code === "commander.version") {
         return error.exitCode;
       }
 
-      io.stderr(error.message);
+      // 错误文本已由 commander 写进 io，这里只转换退出码。
       return error.exitCode === 0 ? 1 : error.exitCode;
     }
 
@@ -86,6 +85,11 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
 
   // 不直接退出进程，错误交给 runCli 转换为退出码。
   program.exitOverride();
+  // 帮助与错误也写进同一个 io，测试与终端行为一致。
+  program.configureOutput({
+    writeOut: (text) => io.stdout(text),
+    writeErr: (text) => io.stderr(text),
+  });
 
   program
     .name("pi-im")
@@ -288,16 +292,12 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
 
   bot
     .command("add")
-    .description("添加机器人")
-    .option("--file <path>", "Bot 定义 JSON 文件")
+    .description("扫码添加机器人，已绑定的应用改写它的凭据")
     .option("--channel <id>", "扫码渠道")
-    .option("--bot-id <id>", "扫码后 Bot ID")
-    .option("--name <name>", "扫码后 Bot 名称")
-    .option("--persona <id>", "扫码后人格 ID")
+    .option("--bot-id <id>", "新增时的 Bot ID")
+    .option("--name <name>", "新增时的 Bot 名称")
+    .option("--persona <id>", "新增时的人格 ID")
     .option("--workspace <dir>", "Bot 工作区")
-    // 保留解析只为了给出明确的互斥提示，扫码入口自己没有凭据文件选项。
-    .addOption(new Option("--credentials <path>").hideHelp())
-    .option("--json", "JSON 输出")
     .action(
       async (
         options: CommonOptions & {
@@ -311,36 +311,15 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
         await botAddCommand({
           paths: selectedPaths(program, options),
           socketPath: currentSocketPath(program, options),
-          ...(options.file === undefined ? {} : { file: options.file }),
-          ...(options.credentials === undefined ? {} : { credentials: options.credentials }),
           ...(options.channel === undefined ? {} : { channel: options.channel }),
           ...(options.botId === undefined ? {} : { botId: options.botId }),
           ...(options.name === undefined ? {} : { name: options.name }),
           ...(options.persona === undefined ? {} : { persona: options.persona }),
           ...(options.workspace === undefined ? {} : { workspace: options.workspace }),
-          json: options.json ?? false,
           io,
         });
       },
     );
-
-  bot
-    .command("update")
-    .argument("<id>", "Bot ID")
-    .description("修改机器人配置")
-    .requiredOption("--file <path>", "完整 Bot 定义 JSON 文件")
-    .option("--credentials <path>", "该 Bot 的凭据 JSON 文件")
-    .option("--json", "JSON 输出")
-    .action(async (id: string, options: CommonOptions) => {
-      await botUpdateCommand({
-        id,
-        paths: selectedPaths(program, options),
-        file: requireOption(options.file, "--file"),
-        ...(options.credentials === undefined ? {} : { credentials: options.credentials }),
-        json: options.json ?? false,
-        io,
-      });
-    });
 
   bot
     .command("remove")

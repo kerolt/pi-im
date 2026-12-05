@@ -9,13 +9,13 @@ import { channelOnboardings } from "../channels.js";
 import { controlRequest, isControlUnavailable } from "../client.js";
 import { type CliIo, printJson } from "../io.js";
 import {
-  addBot,
   addRegisteredBot,
   createPersona,
+  findBoundBotId,
   type MutationResult,
+  rebindOnboardedBot,
   removeBot,
   removePersona,
-  updateBot,
   updatePersona,
 } from "../management.js";
 import { printFields } from "./common.js";
@@ -26,41 +26,22 @@ export interface MutationCommandOptions {
   io: CliIo;
 }
 
-/** 扫码创建 Bot，写入凭据与配置，并让运行中的服务重读配置。 */
-export async function botAddCommand(
-  options: MutationCommandOptions & {
-    file?: string;
-    credentials?: string;
-    channel?: string;
-    botId?: string;
-    name?: string;
-    persona?: string;
-    workspace?: string;
-    socketPath?: string;
-  },
-): Promise<void> {
-  const scanOptions = [options.channel, options.botId, options.name, options.persona].filter(
-    (value) => value !== undefined,
-  );
-  if (options.file !== undefined) {
-    if (options.credentials !== undefined || scanOptions.length > 0) {
-      throw new Error(
-        "--file 不能与 --channel、--bot-id、--name、--persona、--credentials 同时使用",
-      );
-    }
-    emit(
-      options,
-      await addBot(options.paths, {
-        definitionPath: options.file,
-        ...(options.workspace === undefined ? {} : { workspace: options.workspace }),
-      }),
-    );
-    return;
-  }
-  if (options.credentials !== undefined || options.json) {
-    throw new Error("扫码添加不支持 --credentials 或 --json");
-  }
+export interface BotAddOptions {
+  paths: PiImPaths;
+  io: CliIo;
+  channel?: string;
+  botId?: string;
+  name?: string;
+  persona?: string;
+  workspace?: string;
+  socketPath?: string;
+}
 
+/**
+ * 扫码添加 Bot：同一个平台应用已经绑定时改写它的凭据，
+ * 否则新增一个 Bot，并让运行中的服务重读配置。
+ */
+export async function botAddCommand(options: BotAddOptions): Promise<void> {
   const onboarding = await chooseOnboarding(options.io, options.channel);
   const controller = new AbortController();
   const stop = (): void => controller.abort();
@@ -69,7 +50,9 @@ export async function botAddCommand(
     const registration = await onboarding.register({
       signal: controller.signal,
       onQRCodeReady: ({ url, expireIn }) => {
-        options.io.stdout(`请扫码创建 ${onboarding.label} 应用，二维码有效期 ${expireIn} 秒。`);
+        options.io.stdout(
+          `请扫码选择已有 ${onboarding.label} 应用或创建新应用，二维码有效期 ${expireIn} 秒。`,
+        );
         if (process.stdin.isTTY === true) qrcode.generate(url, { small: true });
         options.io.stdout(`注册链接：${url}`);
       },
@@ -85,6 +68,24 @@ export async function botAddCommand(
         }
       },
     });
+    const bound = await findBoundBotId(options.paths, onboarding, registration.applicationId);
+
+    if (bound !== undefined) {
+      const rebound = await rebindOnboardedBot(options.paths, {
+        id: bound,
+        onboarding,
+        registration,
+      });
+
+      options.io.stdout(
+        `应用 ${registration.applicationId} 已绑定 Bot ${rebound.id}，凭据已更新为本次扫码的对象。`,
+      );
+      await reportReload(options);
+
+      if (onboarding.connectionHint !== undefined) options.io.stdout(onboarding.connectionHint);
+      return;
+    }
+
     const persona = await choosePersona(options.paths, options.io, options.persona);
     const id = await chooseBotId(
       options.paths,
@@ -96,7 +97,7 @@ export async function botAddCommand(
       options.name ??
       (process.stdin.isTTY === true ? await prompt("Bot 名称", "Pi 助手") : "Pi 助手");
     const result = await addRegisteredBot(options.paths, {
-      channel: onboarding.channel,
+      onboarding,
       id,
       name,
       personaId: persona,
@@ -115,9 +116,7 @@ export async function botAddCommand(
 }
 
 /** 让运行中的控制服务加载新配置，服务未运行时提示启动方式。 */
-async function reportReload(
-  options: MutationCommandOptions & { socketPath?: string },
-): Promise<void> {
+async function reportReload(options: { io: CliIo; socketPath?: string }): Promise<void> {
   if (options.socketPath === undefined) return;
 
   let reload: ReloadResult;
@@ -134,10 +133,11 @@ async function reportReload(
   }
 
   for (const bot of reload.bots) {
+    const action = bot.updated === true ? "已更新" : "已加入";
     options.io.stdout(
       bot.error === undefined
-        ? `运行中的服务已加入 Bot ${bot.id}（${bot.channel}），连接状态 ${bot.state}。`
-        : `运行中的服务已加入 Bot ${bot.id}（${bot.channel}），连接失败：${bot.error}`,
+        ? `运行中的服务${action} Bot ${bot.id}（${bot.channel}），连接状态 ${bot.state}。`
+        : `运行中的服务${action} Bot ${bot.id}（${bot.channel}），连接失败：${bot.error}`,
     );
   }
 
@@ -146,7 +146,7 @@ async function reportReload(
   }
 
   if (reload.bots.length === 0 && reload.personas.length === 0) {
-    options.io.stdout("运行中的服务没有需要加入的新 Bot 或人格。");
+    options.io.stdout("运行中的服务没有需要重载的 Bot 或人格。");
   }
 }
 
@@ -242,20 +242,6 @@ async function prompt(label: string, defaultValue: string): Promise<string> {
   } finally {
     readline.close();
   }
-}
-
-/** 更新 Bot：文件只写配置，凭据可单独提供。 */
-export async function botUpdateCommand(
-  options: MutationCommandOptions & { id: string; file: string; credentials?: string },
-): Promise<void> {
-  emit(
-    options,
-    await updateBot(options.paths, {
-      id: options.id,
-      definitionPath: options.file,
-      ...(options.credentials === undefined ? {} : { credentialsPath: options.credentials }),
-    }),
-  );
 }
 
 /** 移除 Bot 配置，保留凭据与会话。 */

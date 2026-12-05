@@ -65,6 +65,9 @@ export type ChannelStatus = Static<typeof ChannelStatusSchema>;
 /** 凭据键值。由凭据文件解析得到，不写入状态库，也不进入日志。 */
 export type ChannelCredentials = Readonly<Record<string, string>>;
 
+/** 凭据条目的原始值：字面字符串或环境变量引用。 */
+export type ChannelCredentialValues = Readonly<Record<string, string | { env: string }>>;
+
 /**
  * 适配器启动上下文。适配器只向网关上报归一化后的事件，
  * 鉴权、去重和队列都由网关负责。
@@ -155,6 +158,8 @@ export interface ChannelOnboardingOptions {
 
 export interface ChannelOnboardingResult {
   credentials: ChannelCredentials;
+  /** 平台侧应用标识，用于识别扫码结果与已有 Bot 的对应关系。 */
+  applicationId: string;
   scanUserOpenId: string;
   tenantBrand: string;
   suggestedBotId: string;
@@ -165,6 +170,8 @@ export interface ChannelOnboarding {
   readonly channel: string;
   readonly label: string;
   readonly connectionHint?: string;
+  /** 从已存凭据读出平台应用标识；凭据缺少该字段或改用环境变量引用时返回 undefined。 */
+  applicationIdOf(credentials: ChannelCredentialValues): string | undefined;
   register(options: ChannelOnboardingOptions): Promise<ChannelOnboardingResult>;
 }
 
