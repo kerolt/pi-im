@@ -140,7 +140,7 @@ describe("控制命令", () => {
     );
   });
 
-  it("/status 直接回复队列与 Bot 信息，不调用模型", async () => {
+  it("/status 直接回复会话与上下文信息，不调用模型", async () => {
     const testEnv = await setup();
     const accepted = currentGateway().accept(command("/status", "evt_status"));
     await currentGateway().drain();
@@ -151,8 +151,27 @@ describe("控制命令", () => {
 
     const text = turnText(accepted.turnId);
     expect(text).toContain("Bot：support-bot");
-    expect(text).toContain("队列：");
+    expect(text).toContain("上下文窗口：未加载");
+    expect(text).not.toContain("队列：");
+    expect(text).not.toContain("工作区来源：");
     expect(await readEvidence(testEnv)).toEqual([]);
+  });
+
+  it("已有会话时 /status 给出上下文占用", async () => {
+    await setup();
+    currentGateway().accept(inbound({ eventId: "evt_status_session" }));
+    await currentGateway().drain();
+
+    const accepted = currentGateway().accept(command("/status", "evt_status_loaded"));
+    await currentGateway().drain();
+
+    if (!accepted.accepted) {
+      throw new Error("命令未被接受");
+    }
+
+    const text = turnText(accepted.turnId);
+    expect(text).toContain("会话：已加载");
+    expect(text).toMatch(/上下文窗口：(待统计 \/ [\d,]+ tokens|[\d,]+ \/ [\d,]+ tokens（\d+%）)/);
   });
 
   it("未知命令回复提示且不调用模型", async () => {
@@ -579,7 +598,7 @@ describe("/workspace", () => {
     expect(reopened.session.sessionManager.getCwd()).toBe(testEnv.workspace);
   });
 
-  it("/status 显示覆盖来源，/new 删除覆盖", async () => {
+  it("/status 显示工作区覆盖，/new 删除覆盖", async () => {
     const testEnv = await setup();
     const targetKey = deliveryTargetKey(inbound().target);
     const other = await makeWorkspace("ws-status");
@@ -595,7 +614,6 @@ describe("/workspace", () => {
     }
 
     expect(turnText(status.turnId)).toContain(`工作区：${other}`);
-    expect(turnText(status.turnId)).toContain("工作区来源：聊天覆盖");
 
     currentGateway().accept(command("/new", "evt_ws_status_new"));
     await currentGateway().drain();

@@ -12,8 +12,8 @@ import type { InboundMessage } from "../contracts/message.js";
 import { deliveryTargetKey } from "../contracts/target.js";
 import type { Bot, ModelRef } from "../domain/bot.js";
 import type { PersonaPreset } from "../domain/persona.js";
+import type { SessionHandle } from "../runtime/session-handle.js";
 import type { StateStore } from "../state/store.js";
-import { TURN_STATES } from "../state/types.js";
 import { GatewayError } from "./errors.js";
 import type { SessionRouter } from "./router.js";
 
@@ -160,9 +160,6 @@ function statusText(services: CommandServices, bot: Bot, message: InboundMessage
   const targetKey = deliveryTargetKey(message.target);
   const handle = services.router.getHandle(targetKey);
   const binding = services.state.bindings.findByTargetKey(targetKey);
-  const counts = TURN_STATES.map(
-    (state) => `${state} ${services.state.turns.countByState(state)}`,
-  ).join("，");
   const workspace = services.state.workspaces.findByTargetKey(targetKey);
 
   return [
@@ -171,10 +168,29 @@ function statusText(services: CommandServices, bot: Bot, message: InboundMessage
     `会话：${binding === undefined ? "未建立" : handle === undefined ? "已绑定未加载" : "已加载"}`,
     `状态：${handle?.isBusy === true ? "正在执行" : "空闲"}`,
     `模型：${handle?.model === undefined ? "Pi 默认" : `${handle.model.provider}/${handle.model.id}`}`,
+    contextWindowText(handle),
     `工作区：${workspace?.workspace ?? bot.workspace}`,
-    `工作区来源：${workspace === undefined ? "Bot 默认" : "聊天覆盖"}`,
-    `队列：${counts}`,
   ].join("\n");
+}
+
+/** 上下文占用；未加载的会话与尚未产生模型响应的会话分别给出明确说明。 */
+function contextWindowText(handle: SessionHandle | undefined): string {
+  const usage = handle?.contextUsage;
+
+  if (usage === undefined) return "上下文窗口：未加载";
+
+  const window = `${formatTokens(usage.contextWindow)} tokens`;
+
+  if (usage.tokens === null || usage.percent === null) {
+    return `上下文窗口：待统计 / ${window}`;
+  }
+
+  return `上下文窗口：${formatTokens(usage.tokens)} / ${window}（${Math.round(usage.percent)}%）`;
+}
+
+/** 千位分隔，便于在聊天里读大数。 */
+function formatTokens(tokens: number): string {
+  return tokens.toLocaleString("en-US");
 }
 
 function newSessionText(services: CommandServices, targetKey: string): string {

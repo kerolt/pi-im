@@ -62,6 +62,8 @@ Pi 扩展的 `ctx.ui.select`、`ctx.ui.confirm` 与 `ctx.ui.input` 会转成聊�
 - `/stop`、`/steer` 与 `/workspace` 不排队，直接作用于当前会话；`/stop` 不清除排队消息。
 - 命令事件与普通消息共用持久去重；回复失败不重放控制副作用。
 
+`/status` 输出 Bot、人格、会话、状态、模型、上下文窗口与工作区。上下文窗口取会话当前的 `getContextUsage()`：尚未产生模型响应时显示“待统计 / 窗口大小”，会话未加载时显示“未加载”。
+
 `/preset` 不带参数返回当前默认人格与可用人格列表，当前项带标记；`/preset <id>` 仅 `access.admins` 中的发送者可用。切换时先在数据目录锁内读取 `config.json`、替换 `personaId`、校验并原子写入，写盘成功后才更新内存中的 Bot。人格不存在、与当前默认相同时只提示不写文件；配置文件缺失或其中没有该 Bot 时命令失败，提示用 `pi-im service restart` 重启服务。新会话使用新人格，已绑定的会话沿用创建时的快照，`/new` 后生效。
 
 `/model` 不带参数返回当前会话模型、Bot 默认模型与按 provider 分组的可用模型（每个 provider 最多 10 个，超出注明剩余数量；无可用模型时提示检查 Pi 的 `auth.json` 与 `models.json`）。`/model <provider>/<id>` 仅管理员可执行，格式错误只返回用法，模型未注册时返回不可用并附建议，与当前默认相同时不写文件；`/model default` 清除 `bot.model`。切换与 `/preset` 共用同一把数据目录锁与原子写入，先写配置文件再更新内存中的 Bot，新会话生效，当前会话需 `/new` 才切换。

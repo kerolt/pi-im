@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type {
   AgentSession,
+  ContextUsage,
   ExtensionUIContext,
   ExtensionUIDialogOptions,
 } from "@earendil-works/pi-coding-agent";
@@ -108,6 +109,11 @@ export class SessionHandle {
 
   get isBusy(): boolean {
     return !this.session.isIdle;
+  }
+
+  /** 当前上下文占用；尚未产生模型响应时 `tokens` 与 `percent` 为空。 */
+  get contextUsage(): ContextUsage | undefined {
+    return this.session.getContextUsage();
   }
 
   get systemPrompt(): string {
