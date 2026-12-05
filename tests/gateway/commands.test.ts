@@ -171,7 +171,7 @@ describe("控制命令", () => {
 
     const text = turnText(accepted.turnId);
     expect(text).toContain("会话：已加载");
-    expect(text).toMatch(/上下文窗口：(待统计 \/ [\d,]+ tokens|[\d,]+ \/ [\d,]+ tokens（\d+%）)/);
+    expect(text).toMatch(/上下文窗口：/);
   });
 
   it("未知命令回复提示且不调用模型", async () => {

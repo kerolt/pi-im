@@ -12,8 +12,8 @@ import type { InboundMessage } from "../contracts/message.js";
 import { deliveryTargetKey } from "../contracts/target.js";
 import type { Bot, ModelRef } from "../domain/bot.js";
 import type { PersonaPreset } from "../domain/persona.js";
-import type { SessionHandle } from "../runtime/session-handle.js";
 import type { StateStore } from "../state/store.js";
+import { formatContextWindow } from "./context-window.js";
 import { GatewayError } from "./errors.js";
 import type { SessionRouter } from "./router.js";
 
@@ -168,29 +168,9 @@ function statusText(services: CommandServices, bot: Bot, message: InboundMessage
     `会话：${binding === undefined ? "未建立" : handle === undefined ? "已绑定未加载" : "已加载"}`,
     `状态：${handle?.isBusy === true ? "正在执行" : "空闲"}`,
     `模型：${handle?.model === undefined ? "Pi 默认" : `${handle.model.provider}/${handle.model.id}`}`,
-    contextWindowText(handle),
+    formatContextWindow(handle?.contextUsage),
     `工作区：${workspace?.workspace ?? bot.workspace}`,
   ].join("\n");
-}
-
-/** 上下文占用；未加载的会话与尚未产生模型响应的会话分别给出明确说明。 */
-function contextWindowText(handle: SessionHandle | undefined): string {
-  const usage = handle?.contextUsage;
-
-  if (usage === undefined) return "上下文窗口：未加载";
-
-  const window = `${formatTokens(usage.contextWindow)} tokens`;
-
-  if (usage.tokens === null || usage.percent === null) {
-    return `上下文窗口：待统计 / ${window}`;
-  }
-
-  return `上下文窗口：${formatTokens(usage.tokens)} / ${window}（${Math.round(usage.percent)}%）`;
-}
-
-/** 千位分隔，便于在聊天里读大数。 */
-function formatTokens(tokens: number): string {
-  return tokens.toLocaleString("en-US");
 }
 
 function newSessionText(services: CommandServices, targetKey: string): string {
