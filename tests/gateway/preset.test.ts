@@ -14,6 +14,7 @@ import {
   disposeGatewayTestEnv,
   type GatewayTestEnv,
   readEvidence,
+  replyTextOf,
   USER_ID,
 } from "./harness.js";
 
@@ -104,12 +105,7 @@ async function writePiImConfigAtomicFor(
 }
 
 function turnText(turnId: string): string {
-  return events
-    .filter((event) => event.type === "turn_event" && event.turnId === turnId)
-    .map((event) =>
-      event.type === "turn_event" && event.event.type === "text_delta" ? event.event.delta : "",
-    )
-    .join("\n");
+  return replyTextOf(events, turnId);
 }
 
 function currentBot() {
@@ -262,9 +258,9 @@ describe("/preset 切换人格", () => {
 
     const text = turnText(listed.turnId);
     expect(text).toContain("当前默认人格：support-engineer（支持工程师）");
-    expect(text).toContain("- reviewer（代码审查员） — 只关注改动风险");
-    expect(text).toContain("- writer（写作助手）");
-    expect(text).toContain("- support-engineer（支持工程师）（当前）");
+    expect(text).toContain("**reviewer**（代码审查员） — 只关注改动风险");
+    expect(text).toContain("**writer**（写作助手）");
+    expect(text).toContain("**support-engineer**（支持工程师）（当前）");
     expect(await readEvidence(testEnv)).toEqual([]);
   });
 

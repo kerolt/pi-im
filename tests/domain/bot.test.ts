@@ -39,6 +39,18 @@ describe("Bot", () => {
     expect(() => parseBot(withoutAccess)).toThrow("Bot 校验失败");
   });
 
+  it("允许省略卡片开关，省略时使用卡片", () => {
+    expect(parseBot(bot).cards).toBeUndefined();
+  });
+
+  it("接受关闭卡片的配置", () => {
+    expect(parseBot({ ...bot, cards: false }).cards).toBe(false);
+  });
+
+  it("拒绝非布尔的卡片开关", () => {
+    expect(() => parseBot({ ...bot, cards: "auto" })).toThrow("Bot 校验失败");
+  });
+
   it("拒绝未知的模型字段", () => {
     expect(() =>
       parseBot({ ...bot, model: { provider: "anthropic", id: "claude", temperature: 0.2 } }),

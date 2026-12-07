@@ -147,6 +147,7 @@ export class ControlService {
       ...botSummary(bot, this.#credentials),
       workspace: bot.workspace,
       busyStrategy: bot.busyStrategy,
+      ...(bot.cards === undefined ? {} : { cards: bot.cards }),
       access: bot.access,
     };
   }

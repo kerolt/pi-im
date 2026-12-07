@@ -13,6 +13,7 @@ import {
   disposeGatewayTestEnv,
   type GatewayTestEnv,
   readEvidence,
+  replyTextOf,
 } from "./harness.js";
 
 let env: GatewayTestEnv | undefined;
@@ -87,13 +88,7 @@ function notices(): string[] {
 }
 
 function turnText(turnId: string): string {
-  return events
-    .filter(
-      (event): event is Extract<GatewayEvent, { type: "turn_event" }> =>
-        event.type === "turn_event" && event.turnId === turnId,
-    )
-    .map((event) => (event.event.type === "text_delta" ? event.event.delta : ""))
-    .join("");
+  return replyTextOf(events, turnId);
 }
 
 describe("控制命令", () => {
@@ -127,17 +122,16 @@ describe("控制命令", () => {
     }
 
     const lines = turnText(accepted.turnId).split("\n");
-    expect(lines[0]).toBe("可用命令：");
+    expect(lines[0]).toBe("可用命令");
 
-    const entries = lines.slice(1);
+    const entries = lines.slice(1, 1 + COMMAND_SPECS.length);
     expect(entries).toHaveLength(COMMAND_SPECS.length);
-    expect(entries.map((line) => line.split(" ")[0])).toEqual(
+    expect(entries.map((line) => line.split(/[ *]/).filter((part) => part !== "")[0])).toEqual(
       COMMAND_SPECS.map((spec) => spec.name),
     );
-    expect(turnText(accepted.turnId)).toContain("/history [1-30] — 查看会话最近消息");
-    expect(turnText(accepted.turnId)).toContain(
-      "/preset [id] — 查看或切换默认人格（仅管理员），别名 /persona",
-    );
+    expect(turnText(accepted.turnId)).toContain("/history [1-30]  查看会话最近消息");
+    expect(turnText(accepted.turnId)).toContain("/preset [id]  查看或切换默认人格（仅管理员）");
+    expect(turnText(accepted.turnId)).toContain("别名 /persona");
   });
 
   it("/status 直接回复会话与上下文信息，不调用模型", async () => {

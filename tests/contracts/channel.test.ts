@@ -101,6 +101,17 @@ describe("assertOutboundSupported", () => {
     ).toThrow("渠道不支持文件");
   });
 
+  it("拒绝渠道不支持的卡片", () => {
+    const message = {
+      ...outboundMessage,
+      blocks: [{ kind: "card" as const, title: "运行状态" }],
+    };
+
+    expect(() => assertOutboundSupported(message, { ...capabilities, cards: false })).toThrow(
+      "渠道不支持卡片",
+    );
+  });
+
   it("拒绝渠道不支持的交互类型", () => {
     expect(() =>
       assertOutboundSupported(outboundMessage, { ...capabilities, interactions: ["select"] }),

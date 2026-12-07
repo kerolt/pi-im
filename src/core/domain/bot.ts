@@ -80,6 +80,8 @@ export const BotSchema = Type.Object(
     personaId: PersonaPresetIdSchema,
     model: Type.Optional(ModelRefSchema),
     workspace: Type.String({ minLength: 1, maxLength: 4096, pattern: "^/" }),
+    /** 渠道支持卡片时是否使用卡片；省略时为启用。 */
+    cards: Type.Optional(Type.Boolean()),
     access: AccessPolicySchema,
     busyStrategy: BusyStrategySchema,
     enabled: Type.Boolean(),

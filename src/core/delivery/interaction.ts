@@ -24,7 +24,7 @@ export function interactionDeliveryOf(input: {
 }): InteractionDelivery {
   const { request, target, capabilities } = input;
 
-  if (!capabilities.interactions.includes(request.input.kind)) {
+  if (!capabilities.cards || !capabilities.interactions.includes(request.input.kind)) {
     return { kind: "text", text: input.fallbackText };
   }
 

@@ -308,6 +308,7 @@ function sameBot(previous: Bot, next: Bot): boolean {
     previous.credentialRef === next.credentialRef &&
     previous.personaId === next.personaId &&
     previous.workspace === next.workspace &&
+    previous.cards === next.cards &&
     previous.busyStrategy === next.busyStrategy &&
     previous.enabled === next.enabled &&
     sameModel(previous, next) &&

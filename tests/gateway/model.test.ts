@@ -13,6 +13,7 @@ import {
   disposeGatewayTestEnv,
   type GatewayTestEnv,
   readEvidence,
+  replyTextOf,
   USER_ID,
 } from "./harness.js";
 
@@ -100,12 +101,7 @@ function command(
 }
 
 function turnText(turnId: string): string {
-  return events
-    .filter((event) => event.type === "turn_event" && event.turnId === turnId)
-    .map((event) =>
-      event.type === "turn_event" && event.event.type === "text_delta" ? event.event.delta : "",
-    )
-    .join("\n");
+  return replyTextOf(events, turnId);
 }
 
 function providerModels(): string[] {
@@ -179,7 +175,7 @@ describe("/model 查看", () => {
     const text = turnText(listed.turnId);
     expect(text).toContain(`当前会话模型：${handle.model.provider}/${handle.model.id}`);
     expect(text).toContain("Bot 默认模型：Pi 默认");
-    expect(text).toContain(`- ${TEST_PROVIDER}: `);
+    expect(text).toContain(`${TEST_PROVIDER}`);
 
     for (const id of providerModels()) {
       expect(text).toContain(id);
@@ -258,7 +254,8 @@ describe("/model 切换", () => {
     await currentGateway().drain();
 
     const text = turnText(missing.turnId);
-    expect(text).toContain(`模型不可用：${TEST_PROVIDER}/missing-model`);
+    expect(text).toContain("模型不可用");
+    expect(text).toContain(`${TEST_PROVIDER}/missing-model`);
     expect(text).toContain(providerModels()[0] ?? "");
     expect(await configText()).toBe(before);
 

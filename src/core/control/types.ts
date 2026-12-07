@@ -42,6 +42,8 @@ export interface BotSummary {
 export interface BotDetail extends BotSummary {
   workspace: string;
   busyStrategy: Bot["busyStrategy"];
+  /** 渠道支持卡片时是否使用卡片，省略为启用。 */
+  cards?: boolean;
   access: Bot["access"];
 }
 

@@ -65,6 +65,7 @@ export async function botShowCommand(options: BotShowOptions): Promise<void> {
     ["凭据状态", bot.hasCredential ? "已配置" : "缺失"],
     ["工作区", bot.workspace],
     ["忙碌策略", bot.busyStrategy],
+    ["卡片", bot.cards === false ? "停用" : "启用（渠道不支持时退为文本）"],
     ["模型", bot.model === undefined ? "Pi 默认" : `${bot.model.provider}/${bot.model.id}`],
   ]);
 }

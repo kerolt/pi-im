@@ -1,6 +1,7 @@
 import type { ResolvedCredentials } from "../config/credentials.js";
 import type { PiImPaths } from "../config/paths.js";
 import type { PiImConfig } from "../config/schema.js";
+import type { CardBlock } from "../contracts/blocks.js";
 import type { InteractionAnswer, InteractionAnswerOutcome } from "../contracts/interaction.js";
 import { type InboundMessage, parseInboundMessage } from "../contracts/message.js";
 import { deliveryTargetKey } from "../contracts/target.js";
@@ -14,6 +15,7 @@ import type { SessionHandle } from "../runtime/session-handle.js";
 import type { StateStore } from "../state/store.js";
 import type { SessionBinding, Turn } from "../state/types.js";
 import { persistBotModel, persistBotPersona } from "./bot-config.js";
+import { cardToText, errorCard } from "./cards.js";
 import {
   type CommandServices,
   commandAllowed,
@@ -601,17 +603,30 @@ export class Gateway {
     const senderId = message.sender.id;
 
     if (!isKnownCommand(command)) {
-      return this.#replyInTurn(turn, `未知命令：${command}。发送 /help 查看可用命令。`);
+      return this.#replyCard(
+        turn,
+        errorCard({
+          title: "未知命令",
+          fields: [{ label: "输入", value: command }],
+          sections: [{ markdown: "发送 /help 查看可用命令。" }],
+        }),
+      );
     }
 
     if (!commandAllowed(bot, senderId, command)) {
-      return this.#replyInTurn(turn, `命令未授权：${command}`);
+      return this.#replyCard(
+        turn,
+        errorCard({
+          title: "命令未授权",
+          fields: [{ label: "命令", value: command }],
+        }),
+      );
     }
 
     try {
-      const text = await executeCommand(this.#commands, bot, message, command);
+      const card = await executeCommand(this.#commands, bot, message, command);
 
-      return this.#replyInTurn(turn, text);
+      return this.#replyCard(turn, card);
     } catch (error) {
       return { state: "failed", error: errorMessageOf(error) };
     }
@@ -638,6 +653,20 @@ export class Gateway {
     );
   }
 
+  /** 命令回合的卡片回复：投递层直接发送整张卡片。 */
+  #replyCard(turn: Turn, card: CardBlock): TurnOutcome {
+    this.#emit({
+      type: "turn_card",
+      turnId: turn.id,
+      targetKey: turn.targetKey,
+      botId: turn.botId,
+      card,
+      fallbackText: cardToText(card),
+    });
+
+    return { state: "succeeded" };
+  }
+
   #trackImmediate(task: Promise<void>): void {
     this.#immediate.add(task);
     void task.then(
@@ -659,12 +688,16 @@ export class Gateway {
       return;
     }
 
-    let text: string;
+    let card: CardBlock;
 
     try {
-      text = await executeCommand(this.#commands, bot, message, command);
+      card = await executeCommand(this.#commands, bot, message, command);
     } catch (error) {
-      text = `命令执行失败：${errorMessageOf(error)}`;
+      card = errorCard({
+        title: "命令执行失败",
+        fields: [{ label: "命令", value: command }],
+        sections: [{ markdown: errorMessageOf(error) }],
+      });
     }
 
     this.#emit({
@@ -672,7 +705,8 @@ export class Gateway {
       botId: bot.id,
       targetKey: deliveryTargetKey(message.target),
       target: message.target,
-      text,
+      text: cardToText(card),
+      card,
       turnId,
       ...(message.messageId === undefined ? {} : { replyToMessageId: message.messageId }),
     });

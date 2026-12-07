@@ -12,6 +12,7 @@ import {
   disposeGatewayTestEnv,
   type GatewayTestEnv,
   readEvidence,
+  replyTextOf,
 } from "./harness.js";
 
 const TENANT = "tenant-100";
@@ -84,12 +85,7 @@ function command(text: string, eventId: string, chatId = "oc_direct"): string {
 }
 
 function turnText(turnId: string): string {
-  return events
-    .filter((event) => event.type === "turn_event" && event.turnId === turnId)
-    .map((event) =>
-      event.type === "turn_event" && event.event.type === "text_delta" ? event.event.delta : "",
-    )
-    .join("\n");
+  return replyTextOf(events, turnId);
 }
 
 async function startChat(chatId: string, eventId: string): Promise<SessionHandle> {
@@ -144,7 +140,7 @@ function appendToolResult(handle: SessionHandle, toolName: string, output: strin
 }
 
 function messageLines(text: string): string[] {
-  return text.split("\n").filter((line) => /^\d{2}:\d{2} (用户|助手|工具)：/.test(line));
+  return text.split("\n").filter((line) => /^\*\*\d{2}:\d{2}\*\* (用户|助手|工具)：/.test(line));
 }
 
 describe("/history", () => {

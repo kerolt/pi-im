@@ -1,5 +1,6 @@
 import {
   assertOutboundSupported,
+  type CardBlock,
   type ChannelAdapter,
   type DeliveryReceipt,
   type OutboundMessage,
@@ -7,6 +8,7 @@ import {
 } from "../contracts/index.js";
 import { type InboundMessage, parseInboundMessage } from "../contracts/message.js";
 import { deliveryTargetKey } from "../contracts/target.js";
+import { cardToText } from "../gateway/cards.js";
 import type { GatewayEvent, TurnTerminalState } from "../gateway/events.js";
 import type { Gateway } from "../gateway/gateway.js";
 import type { StateStore } from "../state/store.js";
@@ -27,7 +29,10 @@ interface StreamState {
 interface TurnDeliveryContext {
   readonly message: ReturnType<typeof parseInboundMessage>;
   readonly adapter: ChannelAdapter;
+  /** 命令回合不创建流，回复以整张卡片发送。 */
+  readonly isCommand: boolean;
   text: string;
+  card?: CardBlock;
   stream?: StreamState;
 }
 
@@ -75,6 +80,11 @@ export class DeliveryService {
       return;
     }
 
+    if (event.type === "turn_card") {
+      this.#setCard(event.turnId, event.card);
+      return;
+    }
+
     if (event.type === "notice") {
       await this.#deliverNotice(event);
       return;
@@ -107,6 +117,18 @@ export class DeliveryService {
       ...(event.replyToMessageId === undefined ? {} : { replyToMessageId: event.replyToMessageId }),
       ...(event.target.threadId === undefined ? {} : { replyInThread: true }),
     };
+
+    if (event.card !== undefined && adapter.capabilities.cards) {
+      const message: OutboundMessage = {
+        target: event.target,
+        blocks: [event.card],
+        ...anchor,
+      };
+
+      assertOutboundSupported(message, adapter.capabilities);
+      await adapter.send(message);
+      return;
+    }
 
     if (adapter.capabilities.streaming && adapter.stream !== undefined) {
       const probe: OutboundMessage = {
@@ -207,9 +229,14 @@ export class DeliveryService {
     }
 
     const message = parseInboundMessage(JSON.parse(turn.payloadJson));
-    const context: TurnDeliveryContext = { message, adapter, text: "" };
+    const context: TurnDeliveryContext = {
+      message,
+      adapter,
+      isCommand: message.trigger.kind === "command",
+      text: "",
+    };
 
-    if (adapter.capabilities.streaming && adapter.stream !== undefined) {
+    if (!context.isCommand && adapter.capabilities.streaming && adapter.stream !== undefined) {
       const probe: OutboundMessage = {
         target: message.target,
         blocks: [
@@ -260,6 +287,16 @@ export class DeliveryService {
     context.stream?.queue.push({ kind: "append", text: event.delta });
   }
 
+  #setCard(turnId: string, card: CardBlock): void {
+    const context = this.#contexts.get(turnId);
+
+    if (context === undefined) {
+      return;
+    }
+
+    context.card = card;
+  }
+
   async #finish(turnId: string, state: TurnTerminalState, error?: string): Promise<void> {
     const context = this.#contexts.get(turnId);
 
@@ -268,14 +305,56 @@ export class DeliveryService {
     }
 
     this.#contexts.delete(turnId);
-    const content = composeFinalText(context.text, state, error);
-    const receipt = await this.#deliver(context, content);
+
+    const receipt =
+      context.card === undefined
+        ? await this.#deliver(context, composeFinalText(context.text, state, error))
+        : await this.#deliverCard(context, finalCardOf(context.card, state, error));
 
     if (receipt === undefined) {
       return;
     }
 
     this.#saveReceipt(turnId, context, receipt);
+  }
+
+  /** 发送命令卡片；渠道不支持卡片时退为文本。 */
+  async #deliverCard(
+    context: TurnDeliveryContext,
+    card: CardBlock,
+  ): Promise<DeliveryReceipt | undefined> {
+    if (context.stream !== undefined) {
+      context.stream.queue.close();
+      await context.stream.promise;
+    }
+
+    if (!context.adapter.capabilities.cards) {
+      const fallback: OutboundMessage = {
+        target: context.message.target,
+        blocks: [
+          {
+            kind: "text",
+            text: cardToText(card),
+            format: context.adapter.capabilities.markdown ? "markdown" : "plain",
+          },
+        ],
+        ...outboundAnchorOf(context.message),
+      };
+
+      assertOutboundSupported(fallback, context.adapter.capabilities);
+
+      return context.adapter.send(fallback);
+    }
+
+    const message: OutboundMessage = {
+      target: context.message.target,
+      blocks: [card],
+      ...outboundAnchorOf(context.message),
+    };
+
+    assertOutboundSupported(message, context.adapter.capabilities);
+
+    return context.adapter.send(message);
   }
 
   async #deliver(
@@ -325,6 +404,14 @@ export class DeliveryService {
       ...mapped,
     });
   }
+}
+
+function finalCardOf(card: CardBlock, state: TurnTerminalState, error?: string): CardBlock {
+  if (state === "succeeded") {
+    return card;
+  }
+
+  return { ...card, tone: "error", footer: composeFinalText("", state, error) };
 }
 
 /**

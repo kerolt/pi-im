@@ -230,7 +230,17 @@ export function assertOutboundSupported(
         }
         break;
       case "interaction":
+        if (!capabilities.cards) {
+          problems.push("渠道不支持卡片");
+          break;
+        }
+
         assertInteractionSupported(block.input.kind, capabilities, problems);
+        break;
+      case "card":
+        if (!capabilities.cards) {
+          problems.push("渠道不支持卡片");
+        }
         break;
     }
   }

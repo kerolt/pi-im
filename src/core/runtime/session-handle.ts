@@ -302,10 +302,14 @@ export class SessionHandle {
 
     const input: InteractionInput = {
       kind: "select",
-      options: choices.map((label, index) => ({ id: `option-${index + 1}`, label })),
+      options: choices.map((choice, index) => ({
+        id: `option-${index + 1}`,
+        label: stripChoiceIndex(choice, index),
+      })),
     };
-    const labels = new Map(
-      input.kind === "select" ? input.options.map((option) => [option.id, option.label]) : [],
+    // 回答要回传扩展传入的原始文本，扩展按行文本匹配选项。
+    const choicesById = new Map<string, string>(
+      choices.map((choice, index) => [`option-${index + 1}`, choice]),
     );
 
     return this.#request(title, input, opts, (response) => {
@@ -315,7 +319,7 @@ export class SessionHandle {
 
       const [optionId] = response.optionIds;
 
-      return optionId === undefined ? undefined : labels.get(optionId);
+      return optionId === undefined ? undefined : choicesById.get(optionId);
     });
   }
 
@@ -447,4 +451,14 @@ export class SessionHandle {
       throw new RuntimeError(`会话已释放：${this.targetKey}`);
     }
   }
+}
+
+/**
+ * 去掉 RPC 对话框传入的序号前缀。扩展会把选项格式化成
+ *“1. 标签 — 说明”，卡片与文本提问各自会加序号，保留前缀会重复编号。
+ */
+function stripChoiceIndex(choice: string, index: number): string {
+  const prefix = `${index + 1}. `;
+
+  return choice.startsWith(prefix) ? choice.slice(prefix.length) : choice;
 }

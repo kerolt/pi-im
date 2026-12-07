@@ -1,3 +1,4 @@
+import type { CardBlock, CardField, CardTone } from "../../core/contracts/blocks.js";
 import type {
   InteractionAnswerOutcome,
   InteractionBlock,
@@ -7,8 +8,7 @@ import type {
 } from "../../core/contracts/interaction.js";
 import { parseInteractionResponse } from "../../core/contracts/interaction.js";
 
-/** 卡片构造只关心交互块字段，请求与出站块共用同一结构。 */
-export type InteractionCardInput = Pick<
+/** 卡片构造只关心交互块字段，请求与出站块共用同一结构。 */ export type InteractionCardInput = Pick<
   InteractionRequest,
   "requestId" | "prompt" | "input" | "expiresAt"
 >;
@@ -40,6 +40,136 @@ export interface InteractionCard {
 export const CARD_TITLE = "需要你回答";
 export const CARD_ANSWERED_TITLE = "已记录回答";
 export const CARD_REJECTED_TITLE = "回答未被接受";
+
+/** 卡片配色语义与飞书模板颜色的对应关系。 */
+const TONE_TEMPLATE: Record<CardTone, string> = {
+  info: "blue",
+  success: "green",
+  warning: "orange",
+  error: "red",
+};
+
+/** 短字段两列并排，长字段占满整行。 */
+const SHORT_VALUE_LIMIT = 24;
+
+interface ContentCardField {
+  is_short: boolean;
+  text: { tag: "lark_md"; content: string };
+}
+
+interface ContentCardColumn {
+  tag: "column";
+  width: "weighted";
+  weight: number;
+  vertical_align: "top";
+  elements: Array<{ tag: "div"; text: { tag: "lark_md"; content: string } }>;
+}
+
+interface ContentCardColumnSet {
+  tag: "column_set";
+  flex_mode: "none";
+  horizontal_spacing: "default";
+  columns: [ContentCardColumn, ContentCardColumn];
+}
+
+type ContentCardElement =
+  | { tag: "div"; text: { tag: "lark_md"; content: string } }
+  | { tag: "div"; fields: ContentCardField[] }
+  | ContentCardColumnSet
+  | { tag: "hr" }
+  | { tag: "note"; elements: Array<{ tag: "plain_text"; content: string }> };
+
+/** 对齐列表的列权重，左列留足命令与参数的宽度，右列取剩余空间。 */
+const ENTRY_LABEL_WEIGHT = 3;
+const ENTRY_VALUE_WEIGHT = 5;
+
+export interface ContentCard {
+  config: { wide_screen_mode: boolean; update_multi: boolean };
+  header: { template: string; title: { tag: "plain_text"; content: string } };
+  elements: ContentCardElement[];
+}
+
+/** 把命令回复卡片转换为飞书卡片 JSON。 */
+export function buildContentCard(block: CardBlock): ContentCard {
+  const elements: ContentCardElement[] = [];
+
+  if (block.fields !== undefined && block.fields.length > 0) {
+    elements.push({
+      tag: "div",
+      fields: block.fields.map((field) => ({
+        is_short: isShortField(field),
+        text: { tag: "lark_md", content: `**${field.label}**\n${field.value}` },
+      })),
+    });
+  }
+
+  if (block.entries !== undefined) {
+    const heading = block.entries.title === undefined ? "" : `**${block.entries.title}**\n`;
+
+    if (heading !== "") {
+      elements.push({ tag: "div", text: { tag: "lark_md", content: heading.trimEnd() } });
+    }
+
+    for (const row of block.entries.rows) {
+      elements.push(entryRow(row.label, row.value));
+    }
+  }
+
+  for (const section of block.sections ?? []) {
+    const heading = section.title === undefined ? "" : `**${section.title}**\n`;
+
+    elements.push({
+      tag: "div",
+      text: { tag: "lark_md", content: `${heading}${section.markdown}` },
+    });
+  }
+
+  if (block.footer !== undefined) {
+    elements.push({ tag: "hr" });
+    elements.push({
+      tag: "note",
+      elements: [{ tag: "plain_text", content: block.footer }],
+    });
+  }
+
+  return {
+    config: { wide_screen_mode: true, update_multi: true },
+    header: {
+      template: TONE_TEMPLATE[block.tone ?? "info"],
+      title: { tag: "plain_text", content: block.title },
+    },
+    elements,
+  };
+}
+
+function isShortField(field: CardField): boolean {
+  return !field.value.includes("\n") && field.value.length <= SHORT_VALUE_LIMIT;
+}
+
+/** 一行两列：左列加粗标签，右列说明，列宽按权重固定保持对齐。 */
+function entryRow(label: string, value: string): ContentCardColumnSet {
+  return {
+    tag: "column_set",
+    flex_mode: "none",
+    horizontal_spacing: "default",
+    columns: [
+      {
+        tag: "column",
+        width: "weighted",
+        weight: ENTRY_LABEL_WEIGHT,
+        vertical_align: "top",
+        elements: [{ tag: "div", text: { tag: "lark_md", content: `**${label}**` } }],
+      },
+      {
+        tag: "column",
+        width: "weighted",
+        weight: ENTRY_VALUE_WEIGHT,
+        vertical_align: "top",
+        elements: [{ tag: "div", text: { tag: "lark_md", content: value } }],
+      },
+    ],
+  };
+}
 
 /** 构造提问卡片。confirm 与单选带按钮，多选与文本只给说明。 */
 export function buildInteractionCard(input: InteractionCardInput): InteractionCard {
@@ -90,6 +220,14 @@ export function buildInteractionResultCard(outcome: InteractionAnswerOutcome): I
   };
 }
 
+/**
+ * 卡片回调响应体。新版卡片回调要求把新卡片包在
+ * `card.type = raw` 里，直接返回卡片不会生效。
+ */
+export function cardCallbackResponse(card: InteractionCard): object {
+  return { card: { type: "raw", data: card } };
+}
+
 /** 严格解析按钮 `value`，非本应用写入的结构返回 undefined。 */
 export function parseCardActionValue(value: unknown): CardActionValue | undefined {
   if (typeof value !== "object" || value === null) {
@@ -116,11 +254,13 @@ export function parseCardActionValue(value: unknown): CardActionValue | undefine
 function bodyOf(input: InteractionCardInput): string {
   const lines = [input.prompt];
 
-  if (input.input.kind === "select") {
+  // 单选用按钮呈现选项，正文不再重复列出；多选没有按钮，必须列出。
+  if (input.input.kind === "select" && input.input.multiple === true) {
     for (const [index, option] of input.input.options.entries()) {
       const description = option.description === undefined ? "" : ` — ${option.description}`;
       lines.push(`${index + 1}. ${option.label}${description}`);
     }
+    lines.push("请回复选项序号或 ID，多个用逗号分隔。");
   }
 
   if (input.input.kind === "text") {

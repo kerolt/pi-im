@@ -5,11 +5,17 @@ import { type CardActionEvent, normalizeCardAction } from "@larksuiteoapi/node-s
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { convertCardAction, FeishuChannelAdapter } from "../../src/channel/feishu/adapter.js";
 import {
+  buildContentCard,
   buildInteractionCard,
   buildInteractionResultCard,
+  cardCallbackResponse,
   type InteractionCard,
 } from "../../src/channel/feishu/card.js";
-import type { InteractionRequest, OutboundBlock } from "../../src/core/contracts/index.js";
+import type {
+  CardBlock,
+  InteractionRequest,
+  OutboundBlock,
+} from "../../src/core/contracts/index.js";
 import { interactionDeliveryOf } from "../../src/core/delivery/interaction.js";
 import type { Bot } from "../../src/core/domain/bot.js";
 import { botFor } from "../gateway/harness.js";
@@ -70,7 +76,7 @@ describe("卡片构造", () => {
     expect(buttons.map((button) => button.text.content)).toEqual(["是", "否"]);
   });
 
-  it("单选 select 每个选项一个按钮", () => {
+  it("单选 select 每个选项一个按钮，正文不重复列表", () => {
     const card = buildInteractionCard({
       ...request,
       input: {
@@ -83,7 +89,7 @@ describe("卡片构造", () => {
     });
     const buttons = buttonsOf(card);
 
-    expect(textOf(card)).toContain("1. 开发环境 — 本地调试");
+    expect(textOf(card)).toBe("是否继续部署？");
     expect(buttons.map((button) => button.text.content)).toEqual(["开发环境", "生产环境"]);
     expect(buttons[1]?.value).toEqual({
       piImRequestId: "req_1",
@@ -110,6 +116,8 @@ describe("卡片构造", () => {
 
     expect(buttonsOf(multi)).toEqual([]);
     expect(buttonsOf(text)).toEqual([]);
+    expect(textOf(multi)).toContain("1. 开发环境");
+    expect(textOf(multi)).toContain("请回复选项序号或 ID，多个用逗号分隔。");
     expect(textOf(text)).toContain("请直接回复文字内容（例如 demo），最多 4096 字。");
   });
 
@@ -136,6 +144,18 @@ describe("卡片构造", () => {
     expect(buttonsOf(answered)).toEqual([]);
     expect(rejected.header.title.content).toBe("回答未被接受");
     expect(textOf(rejected)).toBe("只有管理员可以回答");
+  });
+
+  it("回调响应把卡片包在 card.type=raw 里", () => {
+    const result = buildInteractionResultCard({
+      kind: "answered",
+      requestId: "req_1",
+      summary: "已记录：是",
+    });
+
+    expect(cardCallbackResponse(result)).toEqual({
+      card: { type: "raw", data: result },
+    });
   });
 });
 
@@ -236,6 +256,25 @@ describe("渠道能力与投递判断", () => {
     }
   });
 
+  it("Bot 关闭卡片后按纯文本投递", () => {
+    const plain = new FeishuChannelAdapter(
+      { ...bot, cards: false },
+      { appId: "test-app", appSecret: "test-secret" },
+      { mediaDir: join(root, "media") },
+    );
+
+    expect(plain.capabilities.cards).toBe(false);
+    expect(plain.capabilities.streaming).toBe(false);
+    expect(
+      interactionDeliveryOf({
+        request,
+        target: request.target,
+        capabilities: plain.capabilities,
+        fallbackText: "需要你回答：是否继续部署？",
+      }),
+    ).toEqual({ kind: "text", text: "需要你回答：是否继续部署？" });
+  });
+
   it("渠道不支持时只发纯文本，不发卡片", () => {
     const delivery = interactionDeliveryOf({
       request,
@@ -253,5 +292,114 @@ describe("渠道能力与投递判断", () => {
     });
 
     expect(delivery).toEqual({ kind: "text", text: "需要你回答：是否继续部署？" });
+  });
+});
+
+describe("命令回复卡片", () => {
+  it("转换标题配色、字段、段落与底部说明", () => {
+    const block: CardBlock = {
+      kind: "card",
+      title: "运行状态",
+      tone: "success",
+      fields: [
+        { label: "人格", value: "default" },
+        { label: "工作区", value: "/home/kerolt/projects/pi/pi-im" },
+      ],
+      sections: [{ title: "可用模型", markdown: "alpha，beta" }],
+      footer: "发送 /help 查看全部命令",
+    };
+
+    expect(buildContentCard(block)).toEqual({
+      config: { wide_screen_mode: true, update_multi: true },
+      header: {
+        template: "green",
+        title: { tag: "plain_text", content: "运行状态" },
+      },
+      elements: [
+        {
+          tag: "div",
+          fields: [
+            { is_short: true, text: { tag: "lark_md", content: "**人格**\ndefault" } },
+            {
+              is_short: false,
+              text: { tag: "lark_md", content: "**工作区**\n/home/kerolt/projects/pi/pi-im" },
+            },
+          ],
+        },
+        { tag: "div", text: { tag: "lark_md", content: "**可用模型**\nalpha，beta" } },
+        { tag: "hr" },
+        { tag: "note", elements: [{ tag: "plain_text", content: "发送 /help 查看全部命令" }] },
+      ],
+    });
+  });
+
+  it("未指定配色时使用普通信息配色", () => {
+    const card = buildContentCard({ kind: "card", title: "会话历史" });
+
+    expect(card.header.template).toBe("blue");
+    expect(card.elements).toEqual([]);
+  });
+
+  it("对齐列表每行渲染为固定权重的两列", () => {
+    const card = buildContentCard({
+      kind: "card",
+      title: "可用命令",
+      entries: {
+        rows: [
+          { label: "/help", value: "查看命令列表" },
+          { label: "/preset [id]", value: "查看或切换默认人格（仅管理员）" },
+        ],
+      },
+    });
+
+    expect(card.elements).toEqual([
+      {
+        tag: "column_set",
+        flex_mode: "none",
+        horizontal_spacing: "default",
+        columns: [
+          {
+            tag: "column",
+            width: "weighted",
+            weight: 3,
+            vertical_align: "top",
+            elements: [{ tag: "div", text: { tag: "lark_md", content: "**/help**" } }],
+          },
+          {
+            tag: "column",
+            width: "weighted",
+            weight: 5,
+            vertical_align: "top",
+            elements: [{ tag: "div", text: { tag: "lark_md", content: "查看命令列表" } }],
+          },
+        ],
+      },
+      {
+        tag: "column_set",
+        flex_mode: "none",
+        horizontal_spacing: "default",
+        columns: [
+          {
+            tag: "column",
+            width: "weighted",
+            weight: 3,
+            vertical_align: "top",
+            elements: [{ tag: "div", text: { tag: "lark_md", content: "**/preset [id]**" } }],
+          },
+          {
+            tag: "column",
+            width: "weighted",
+            weight: 5,
+            vertical_align: "top",
+            elements: [
+              {
+                tag: "div",
+                text: { tag: "lark_md", content: "查看或切换默认人格（仅管理员）" },
+              },
+            ],
+          },
+        ],
+      },
+    ]);
   });
 });

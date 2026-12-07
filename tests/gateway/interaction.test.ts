@@ -186,6 +186,35 @@ describe("交互请求：select", () => {
       expect.objectContaining({ kind: "select", value: "开发环境" }),
     ]);
   });
+
+  it("去掉对话框选项的序号前缀，回答仍回传原始文本", async () => {
+    const testEnv = await setup();
+    startFlow("select-numbered", "evt_select_numbered");
+
+    await waitFor(() => questions().length > 0);
+
+    const request = events.find(
+      (event): event is Extract<GatewayEvent, { type: "interaction_request" }> =>
+        event.type === "interaction_request",
+    );
+
+    expect(request?.request.input).toEqual({
+      kind: "select",
+      options: [
+        { id: "option-1", label: "开发环境 — 本地调试" },
+        { id: "option-2", label: "生产环境" },
+      ],
+    });
+
+    currentGateway().accept(
+      inbound({ eventId: "evt_select_numbered_answer", blocks: [{ kind: "text", text: "1" }] }),
+    );
+    await currentGateway().drain();
+
+    expect(await readInteractionEvidence(testEnv)).toEqual([
+      expect.objectContaining({ kind: "select", value: "1. 开发环境 — 本地调试" }),
+    ]);
+  });
 });
 
 describe("交互请求：text", () => {

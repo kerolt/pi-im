@@ -35,8 +35,10 @@ import type {
 import { ContractError } from "../../core/contracts/validation.js";
 import type { Bot } from "../../core/domain/bot.js";
 import {
+  buildContentCard,
   buildInteractionCard,
   buildInteractionResultCard,
+  cardCallbackResponse,
   cardInputOf,
   parseCardActionValue,
 } from "./card.js";
@@ -82,12 +84,15 @@ export class FeishuChannelAdapter implements ChannelAdapter {
   constructor(bot: Bot, credentials: ChannelCredentials, options: FeishuAdapterOptions) {
     this.#bot = bot;
     this.#mediaDir = options.mediaDir;
+    // 渠道支持卡片，Bot 配置可关闭；关闭后连流式一起退为整段文本。
+    const cards = bot.cards !== false;
+
     this.capabilities = {
       channel: CHANNEL_ID,
       threads: true,
-      streaming: options.streaming ?? true,
+      streaming: (options.streaming ?? true) && cards,
       markdown: true,
-      cards: true,
+      cards,
       media: { image: true, file: true },
       interactions: ["confirm", "select", "text"],
     };
@@ -106,12 +111,11 @@ export class FeishuChannelAdapter implements ChannelAdapter {
         const inbound = await this.convertInbound(message);
         await this.#context?.onInboundMessage(inbound);
       },
-      cardAction: async (event) => {
-        await this.#handleCardAction(event);
-      },
+      cardAction: async (event) => this.#handleCardAction(event),
       error: (error) => {
         this.#state = "failed";
         this.#detail = errorMessageOf(error);
+        console.error(`[feishu] 渠道错误：${this.#detail}`);
       },
       reconnecting: () => {
         this.#state = "connecting";
@@ -162,25 +166,28 @@ export class FeishuChannelAdapter implements ChannelAdapter {
   }
 
   /**
-   * 卡片按钮回答：转换成 `InteractionAnswer` 交给网关，
-   * 再根据结果更新原卡片。非本应用写入的按钮直接忽略。
+   * 卡片按钮回答：转换成 `InteractionAnswer` 交给网关。
+   * 返回的结果卡片由回调响应带回，直接替换被点击的卡片。
    */
-  async #handleCardAction(event: CardActionEvent): Promise<void> {
+  async #handleCardAction(event: CardActionEvent): Promise<object | undefined> {
     const answer = convertCardAction(event);
 
     if (answer === undefined) {
-      return;
+      console.warn(`[feishu] 忽略无法解析的卡片回调：${event.messageId}`);
+      return undefined;
     }
 
     const context = this.#context;
 
     if (context === undefined) {
-      return;
+      console.warn(`[feishu] 卡片回调缺少适配器上下文：${event.messageId}`);
+      return undefined;
     }
 
     const outcome = await context.onInteractionAnswer(answer);
+    console.info(`[feishu] 卡片回调 ${answer.requestId}：${outcome.kind}`);
 
-    await this.#transport.updateCard(event.messageId, buildInteractionResultCard(outcome));
+    return cardCallbackResponse(buildInteractionResultCard(outcome));
   }
 
   status(): ChannelStatus {
@@ -524,6 +531,8 @@ function sendInputOf(block: OutboundMessage["blocks"][number]): SendInput {
       return { file: { source: mediaSourceOf(block.source), fileName: block.name } };
     case "interaction":
       return { card: buildInteractionCard(cardInputOf(block)) };
+    case "card":
+      return { card: buildContentCard(block) };
   }
 }
 

@@ -109,8 +109,83 @@ export const InboundContentBlockSchema = Type.Union([
 
 export type InboundContentBlock = Static<typeof InboundContentBlockSchema>;
 
+/** 卡片标题的配色语义。 */
+export const CardToneSchema = Type.Union([
+  Type.Literal("info"),
+  Type.Literal("success"),
+  Type.Literal("warning"),
+  Type.Literal("error"),
+]);
+
+export type CardTone = Static<typeof CardToneSchema>;
+
+/** 卡片字段，标签与值成对展示。 */
+export const CardFieldSchema = Type.Object(
+  {
+    label: Type.String({ minLength: 1, maxLength: 64 }),
+    value: Type.String({ minLength: 1, maxLength: 1024 }),
+  },
+  { additionalProperties: false },
+);
+
+export type CardField = Static<typeof CardFieldSchema>;
+
+/** 卡片段落，`markdown` 由渠道按自身语法渲染。 */
+export const CardSectionSchema = Type.Object(
+  {
+    title: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+    markdown: Type.String({ minLength: 1, maxLength: 8192 }),
+  },
+  { additionalProperties: false },
+);
+
+export type CardSection = Static<typeof CardSectionSchema>;
+
+/** 两列对齐的条目：左列放命令或键名，右列放说明。 */
+export const CardEntrySchema = Type.Object(
+  {
+    label: Type.String({ minLength: 1, maxLength: 256 }),
+    value: Type.String({ minLength: 1, maxLength: 512 }),
+  },
+  { additionalProperties: false },
+);
+
+export type CardEntry = Static<typeof CardEntrySchema>;
+
+/** 两列对齐列表。列宽按权重分配，各行左列宽度一致。 */
+export const CardEntriesSchema = Type.Object(
+  {
+    title: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+    rows: Type.Array(CardEntrySchema, { minItems: 1, maxItems: 30 }),
+  },
+  { additionalProperties: false },
+);
+
+export type CardEntries = Static<typeof CardEntriesSchema>;
+
+/** 出站卡片块：标题加可选字段、对齐列表、段落与底部说明。 */
+export const CardBlockSchema = Type.Object(
+  {
+    kind: Type.Literal("card"),
+    title: Type.String({ minLength: 1, maxLength: 128 }),
+    tone: Type.Optional(CardToneSchema),
+    fields: Type.Optional(Type.Array(CardFieldSchema, { maxItems: 24 })),
+    entries: Type.Optional(CardEntriesSchema),
+    sections: Type.Optional(Type.Array(CardSectionSchema, { maxItems: 12 })),
+    footer: Type.Optional(Type.String({ minLength: 1, maxLength: 512 })),
+  },
+  { additionalProperties: false },
+);
+
+export type CardBlock = Static<typeof CardBlockSchema>;
+
 /** 出站内容块。 */
-export const ContentBlockSchema = Type.Union([TextBlockSchema, ImageBlockSchema, FileBlockSchema]);
+export const ContentBlockSchema = Type.Union([
+  TextBlockSchema,
+  ImageBlockSchema,
+  FileBlockSchema,
+  CardBlockSchema,
+]);
 
 export type ContentBlock = Static<typeof ContentBlockSchema>;
 

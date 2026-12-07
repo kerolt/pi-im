@@ -84,6 +84,30 @@ describe("飞书出站转换", () => {
     });
   });
 
+  it("命令卡片块转换为卡片输入", () => {
+    const message: OutboundMessage = {
+      target,
+      blocks: [
+        {
+          kind: "card",
+          title: "运行状态",
+          tone: "warning",
+          fields: [{ label: "状态", value: "空闲" }],
+        },
+      ],
+    };
+
+    const steps = buildOutboundSendSteps(message);
+    expect(steps[0]?.input).toMatchObject({
+      card: {
+        header: {
+          template: "orange",
+          title: { tag: "plain_text", content: "运行状态" },
+        },
+      },
+    });
+  });
+
   it("拒绝渠道平台文件键", () => {
     const message: OutboundMessage = {
       target,

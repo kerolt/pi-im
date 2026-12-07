@@ -36,6 +36,7 @@ export async function getBotFromDisk(paths: PiImPaths, id: string): Promise<BotD
     ...botSummary(bot, credentials),
     workspace: bot.workspace,
     busyStrategy: bot.busyStrategy,
+    ...(bot.cards === undefined ? {} : { cards: bot.cards }),
     access: bot.access,
   };
 }

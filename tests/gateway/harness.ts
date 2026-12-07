@@ -9,6 +9,8 @@ import type { InboundMessage } from "../../src/core/contracts/message.js";
 import { deliveryTargetKey } from "../../src/core/contracts/target.js";
 import type { Bot } from "../../src/core/domain/bot.js";
 import type { PersonaPreset } from "../../src/core/domain/persona.js";
+import { cardToText } from "../../src/core/gateway/cards.js";
+import type { GatewayEvent } from "../../src/core/gateway/events.js";
 import { Gateway } from "../../src/core/gateway/gateway.js";
 import type { InboundAcceptance, TurnAcceptance } from "../../src/core/gateway/inbound.js";
 import { loadPersonas } from "../../src/core/persona/loader.js";
@@ -55,6 +57,25 @@ export interface GatewayTestEnvOptions {
   skipConfigFile?: boolean;
   /** 写入 `<agentDir>/models.json` 的内容，在创建 PiRuntime 之前写入。 */
   modelsJson?: unknown;
+}
+
+/** 回合回复的展示文本：命令卡片展开为文本，模型输出取增量。 */
+export function replyTextOf(events: readonly GatewayEvent[], turnId: string): string {
+  const parts: string[] = [];
+
+  for (const event of events) {
+    if (event.type === "turn_event" && event.turnId === turnId) {
+      if (event.event.type === "text_delta") {
+        parts.push(event.event.delta);
+      }
+    }
+
+    if (event.type === "turn_card" && event.turnId === turnId) {
+      parts.push(cardToText(event.card));
+    }
+  }
+
+  return parts.join("\n");
 }
 
 export const defaultPersona: PersonaPreset = {
@@ -291,6 +312,15 @@ export default function (pi: ExtensionAPI) {
 
     if (text === "select-flow") {
       const value = await ctx.ui.select("请选择环境", ["开发环境", "生产环境"]);
+      await record("select", value ?? null);
+      return { action: "handled" };
+    }
+
+    if (text === "select-numbered") {
+      const value = await ctx.ui.select("请选择环境", [
+        "1. 开发环境 — 本地调试",
+        "2. 生产环境",
+      ]);
       await record("select", value ?? null);
       return { action: "handled" };
     }

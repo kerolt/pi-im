@@ -1,3 +1,4 @@
+import type { CardBlock } from "../contracts/blocks.js";
 import type { InteractionRequest } from "../contracts/interaction.js";
 import type { DeliveryTarget } from "../contracts/target.js";
 import type { RuntimeEvent } from "../runtime/events.js";
@@ -8,6 +9,19 @@ export type TurnTerminalState = "succeeded" | "failed" | "cancelled";
 export type GatewayEvent =
   | { type: "turn_started"; turnId: string; targetKey: string; botId: string }
   | { type: "turn_event"; turnId: string; targetKey: string; event: RuntimeEvent }
+  /**
+   * 命令回合的卡片回复。流式渠道不为此类回合创建流，
+   * 投递层直接发送整张卡片。
+   */
+  | {
+      type: "turn_card";
+      turnId: string;
+      targetKey: string;
+      botId: string;
+      card: CardBlock;
+      /** 渠道不支持卡片时使用的纯文本。 */
+      fallbackText: string;
+    }
   | {
       type: "turn_finished";
       turnId: string;
@@ -22,6 +36,8 @@ export type GatewayEvent =
       targetKey: string;
       target: DeliveryTarget;
       text: string;
+      /** 命令卡片，渠道不支持卡片时发送 `text`。 */
+      card?: CardBlock;
       turnId?: string;
       replyToMessageId?: string;
     }

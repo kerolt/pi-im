@@ -2,6 +2,7 @@ import { stat } from "node:fs/promises";
 import { resolveWorkspacePath } from "../config/paths.js";
 import type { PiImConfig } from "../config/schema.js";
 import { isMissingPath } from "../config/store.js";
+import type { CardBlock } from "../contracts/blocks.js";
 import {
   COMMAND_NAMES,
   COMMAND_SPECS,
@@ -13,7 +14,8 @@ import { deliveryTargetKey } from "../contracts/target.js";
 import type { Bot, ModelRef } from "../domain/bot.js";
 import type { PersonaPreset } from "../domain/persona.js";
 import type { StateStore } from "../state/store.js";
-import { formatContextWindow } from "./context-window.js";
+import { commandCard, errorCard, successCard, warningCard } from "./cards.js";
+import { formatContextUsage } from "./context-window.js";
 import { GatewayError } from "./errors.js";
 import type { SessionRouter } from "./router.js";
 
@@ -104,7 +106,7 @@ function textOf(message: InboundMessage): string {
 }
 
 /**
- * 执行一条控制命令，返回回复文本。回复由调用方通过渠道投递，
+ * 执行一条控制命令，返回回复卡片。回复由调用方通过渠道投递，
  * 命令本身不进入 Pi 模型。
  */
 export async function executeCommand(
@@ -112,72 +114,84 @@ export async function executeCommand(
   bot: Bot,
   message: InboundMessage,
   rawName: string,
-): Promise<string> {
+): Promise<CardBlock> {
   const targetKey = deliveryTargetKey(message.target);
   const name = normalizeCommandName(rawName);
 
   switch (name) {
     case "/help":
-      return helpText();
+      return helpCard();
     case "/status":
-      return statusText(services, bot, message);
+      return statusCard(services, bot, message);
     case "/new":
-      return newSessionText(services, targetKey);
+      return newSessionCard(services, targetKey);
     case "/stop":
-      return stopText(services, targetKey);
+      return stopCard(services, targetKey);
     case "/steer":
-      return steerText(services, targetKey, commandArgs(message));
+      return steerCard(services, targetKey, commandArgs(message));
     case "/compact":
-      return compactText(services, bot, message, targetKey);
+      return compactCard(services, bot, message, targetKey);
     case "/preset":
-      return presetText(services, bot, message);
+      return presetCard(services, bot, message);
     case "/model":
-      return modelText(services, bot, message, targetKey);
+      return modelCard(services, bot, message, targetKey);
     case "/workspace":
-      return workspaceText(services, bot, message, targetKey);
+      return workspaceCard(services, bot, message, targetKey);
     case "/history":
-      return historyText(services, bot, message, targetKey);
+      return historyCard(services, bot, message, targetKey);
     default:
       throw new GatewayError(`未知命令：${rawName}`);
   }
 }
 
-function helpText(specs: readonly CommandSpec[] = COMMAND_SPECS): string {
-  const lines = ["可用命令："];
+function helpCard(specs: readonly CommandSpec[] = COMMAND_SPECS): CardBlock {
+  const rows = specs.map((spec) => ({
+    label: spec.usage === undefined ? spec.name : `${spec.name} ${spec.usage}`,
+    value: `${spec.description}${spec.adminOnly === true ? "（仅管理员）" : ""}`,
+  }));
 
-  for (const spec of specs) {
-    const usage = spec.usage === undefined ? spec.name : `${spec.name} ${spec.usage}`;
-    const admin = spec.adminOnly === true ? "（仅管理员）" : "";
-    // /preset 的别名不在面板里，只在帮助文本里说明。
-    const alias = spec.name === "/preset" ? "，别名 /persona" : "";
-    lines.push(`${usage} — ${spec.description}${admin}${alias}`);
-  }
-
-  return lines.join("\n");
+  return commandCard({
+    title: "可用命令",
+    entries: { rows },
+    footer: "别名 /persona 等同 /preset",
+  });
 }
 
-function statusText(services: CommandServices, bot: Bot, message: InboundMessage): string {
+function statusCard(services: CommandServices, bot: Bot, message: InboundMessage): CardBlock {
   const targetKey = deliveryTargetKey(message.target);
   const handle = services.router.getHandle(targetKey);
   const binding = services.state.bindings.findByTargetKey(targetKey);
   const workspace = services.state.workspaces.findByTargetKey(targetKey);
 
-  return [
-    `Bot：${bot.id}（${bot.channel}）`,
-    `人格：${binding?.personaId ?? bot.personaId}`,
-    `会话：${binding === undefined ? "未建立" : handle === undefined ? "已绑定未加载" : "已加载"}`,
-    `状态：${handle?.isBusy === true ? "正在执行" : "空闲"}`,
-    `模型：${handle?.model === undefined ? "Pi 默认" : `${handle.model.provider}/${handle.model.id}`}`,
-    formatContextWindow(handle?.contextUsage),
-    `工作区：${workspace?.workspace ?? bot.workspace}`,
-  ].join("\n");
+  return commandCard({
+    title: "运行状态",
+    fields: [
+      { label: "Bot", value: `${bot.id}（${bot.channel}）` },
+      { label: "人格", value: binding?.personaId ?? bot.personaId },
+      {
+        label: "会话",
+        value: binding === undefined ? "未建立" : handle === undefined ? "已绑定未加载" : "已加载",
+      },
+      { label: "状态", value: handle?.isBusy === true ? "正在执行" : "空闲" },
+      {
+        label: "模型",
+        value: handle?.model === undefined ? "Pi 默认" : formatModel(handle.model),
+      },
+      { label: "上下文窗口", value: formatContextUsage(handle?.contextUsage) },
+      { label: "工作区", value: workspace?.workspace ?? bot.workspace },
+    ],
+    footer: "发送 /help 查看全部命令",
+  });
 }
 
-function newSessionText(services: CommandServices, targetKey: string): string {
+function newSessionCard(services: CommandServices, targetKey: string): CardBlock {
   const handle = services.router.getHandle(targetKey);
 
   if (handle?.isBusy === true) {
-    return "会话正在执行，暂时无法新建会话。可以先用 /stop 停止当前回答。";
+    return warningCard({
+      title: "新建会话",
+      sections: [{ markdown: "会话正在执行，暂时无法新建会话。可以先用 /stop 停止当前回答。" }],
+    });
   }
 
   const queued = services.state.turns
@@ -185,30 +199,53 @@ function newSessionText(services: CommandServices, targetKey: string): string {
     .filter((turn) => turn.state === "queued").length;
 
   if (queued > 0) {
-    return `队列中还有 ${queued} 条待处理消息，暂不新建会话。`;
+    return warningCard({
+      title: "新建会话",
+      sections: [{ markdown: `队列中还有 ${queued} 条待处理消息，暂不新建会话。` }],
+    });
   }
 
   services.deleteWorkspace(targetKey);
   const dropped = services.router.drop(targetKey);
 
   return dropped
-    ? "已解除当前会话绑定并释放缓存，旧会话文件保留。下一条消息将使用默认人格新建会话。"
-    : "当前没有已绑定的会话，下一条消息会直接新建会话。";
+    ? successCard({
+        title: "新建会话",
+        sections: [
+          {
+            markdown:
+              "已解除当前会话绑定并释放缓存，旧会话文件保留。下一条消息将使用默认人格新建会话。",
+          },
+        ],
+      })
+    : commandCard({
+        title: "新建会话",
+        sections: [{ markdown: "当前没有已绑定的会话，下一条消息会直接新建会话。" }],
+      });
 }
 
-async function stopText(services: CommandServices, targetKey: string): Promise<string> {
+async function stopCard(services: CommandServices, targetKey: string): Promise<CardBlock> {
   const turnId = runningTurnId(services, targetKey);
   if (turnId === undefined) {
-    return "当前没有正在执行的任务。";
+    return commandCard({
+      title: "停止回答",
+      sections: [{ markdown: "当前没有正在执行的任务。" }],
+    });
   }
 
   const handle = await waitForHandle(services, targetKey, turnId);
   if (services.state.turns.find(turnId)?.state !== "running") {
-    return "要停止的任务已结束。";
+    return commandCard({
+      title: "停止回答",
+      sections: [{ markdown: "要停止的任务已结束。" }],
+    });
   }
 
   if (handle === undefined) {
-    return "会话正在准备，请稍后重试 /stop。";
+    return warningCard({
+      title: "停止回答",
+      sections: [{ markdown: "会话正在准备，请稍后重试 /stop。" }],
+    });
   }
 
   services.beginAbortRequest(turnId);
@@ -218,35 +255,53 @@ async function stopText(services: CommandServices, targetKey: string): Promise<s
     services.finishAbortRequest(turnId);
   }
 
-  return "已停止当前回答。排队中的消息保持不变。";
+  return successCard({
+    title: "停止回答",
+    sections: [{ markdown: "已停止当前回答。排队中的消息保持不变。" }],
+  });
 }
 
-async function steerText(
+async function steerCard(
   services: CommandServices,
   targetKey: string,
   text: string,
-): Promise<string> {
+): Promise<CardBlock> {
   if (text === "") {
-    return "用法：/steer <需要补充的文字>";
+    return commandCard({
+      title: "补充说明",
+      sections: [{ markdown: "用法：/steer <需要补充的文字>" }],
+    });
   }
 
   const turnId = runningTurnId(services, targetKey);
   if (turnId === undefined) {
-    return "当前没有正在执行的任务，请直接发送这条消息。";
+    return commandCard({
+      title: "补充说明",
+      sections: [{ markdown: "当前没有正在执行的任务，请直接发送这条消息。" }],
+    });
   }
 
   const handle = await waitForHandle(services, targetKey, turnId);
   if (services.state.turns.find(turnId)?.state !== "running") {
-    return "要补充的任务已结束，请直接发送这条消息。";
+    return commandCard({
+      title: "补充说明",
+      sections: [{ markdown: "要补充的任务已结束，请直接发送这条消息。" }],
+    });
   }
 
   if (handle === undefined) {
-    return "会话正在准备，请稍后重试 /steer。";
+    return warningCard({
+      title: "补充说明",
+      sections: [{ markdown: "会话正在准备，请稍后重试 /steer。" }],
+    });
   }
 
   await handle.steer(text);
 
-  return "已把补充说明交给正在执行的回答。";
+  return successCard({
+    title: "补充说明",
+    sections: [{ markdown: "已把补充说明交给正在执行的回答。" }],
+  });
 }
 
 /**
@@ -280,79 +335,108 @@ function runningTurnId(services: CommandServices, targetKey: string): string | u
   return services.state.turns.listByTarget(targetKey).find((turn) => turn.state === "running")?.id;
 }
 
-async function compactText(
+async function compactCard(
   services: CommandServices,
   bot: Bot,
   message: InboundMessage,
   targetKey: string,
-): Promise<string> {
+): Promise<CardBlock> {
   if (services.state.bindings.findByTargetKey(targetKey) === undefined) {
-    return "当前没有已建立的会话，无法压缩。";
+    return commandCard({
+      title: "压缩上下文",
+      sections: [{ markdown: "当前没有已建立的会话，无法压缩。" }],
+    });
   }
 
   const handle = await services.router.resolve(bot, message);
   if (handle.isBusy) {
-    return "会话正在执行，暂时无法压缩。可以先用 /stop 停止当前回答。";
+    return warningCard({
+      title: "压缩上下文",
+      sections: [{ markdown: "会话正在执行，暂时无法压缩。可以先用 /stop 停止当前回答。" }],
+    });
   }
 
   await handle.compact();
 
-  return "已压缩当前会话上下文。";
+  return successCard({
+    title: "压缩上下文",
+    sections: [{ markdown: "已压缩当前会话上下文。" }],
+  });
 }
 
 /** 查看或切换 Bot 的默认人格。 */
-async function presetText(
+async function presetCard(
   services: CommandServices,
   bot: Bot,
   message: InboundMessage,
-): Promise<string> {
+): Promise<CardBlock> {
   const personas = services.personas();
   const requested = commandArgs(message)
     .split(/\s+/)
     .filter((part) => part !== "")[0];
 
   if (requested === undefined) {
-    return presetListText(bot, personas);
+    return presetListCard(bot, personas);
   }
 
   if (!bot.access.admins.includes(message.sender.id)) {
-    return "只有管理员可以切换人格。";
+    return warningCard({
+      title: "默认人格",
+      sections: [{ markdown: "只有管理员可以切换人格。" }],
+    });
   }
 
   const target = personas.get(requested);
 
   if (target === undefined) {
-    return `人格不存在：${requested}。\n可用 ID：${[...personas.keys()].join("，")}`;
+    return warningCard({
+      title: "默认人格",
+      sections: [
+        {
+          markdown: `人格不存在：${requested}\n可用 ID：${[...personas.keys()].join("，")}`,
+        },
+      ],
+    });
   }
 
   if (requested === bot.personaId) {
-    return `当前默认人格已经是 ${requested}，无需切换。`;
+    return commandCard({
+      title: "默认人格",
+      sections: [{ markdown: `当前默认人格已经是 ${requested}，无需切换。` }],
+    });
   }
 
   const updated = await services.switchPersona(bot.id, requested);
 
-  return [
-    `已把默认人格切换为 ${updated.personaId}（${target.name}）。`,
-    "新会话将使用该人格；当前会话沿用原有快照，发送 /new 后可立即切换。",
-  ].join("\n");
+  return successCard({
+    title: "默认人格",
+    sections: [
+      { markdown: `已把默认人格切换为 ${updated.personaId}（${target.name}）。` },
+      { markdown: "新会话将使用该人格；当前会话沿用原有快照，发送 /new 后可立即切换。" },
+    ],
+  });
 }
 
-function presetListText(bot: Bot, personas: ReadonlyMap<string, PersonaPreset>): string {
+function presetListCard(bot: Bot, personas: ReadonlyMap<string, PersonaPreset>): CardBlock {
   const current = personas.get(bot.personaId);
-  const lines = [
-    `当前默认人格：${bot.personaId}${current === undefined ? "（人格文件缺失）" : `（${current.name}）`}`,
-    "可用人格：",
-  ];
-
-  for (const persona of personas.values()) {
+  const lines = [...personas.values()].map((persona) => {
     const description = persona.description === undefined ? "" : ` — ${persona.description}`;
     const marker = persona.id === bot.personaId ? "（当前）" : "";
-    lines.push(`- ${persona.id}（${persona.name}）${description}${marker}`);
-  }
 
-  lines.push("用法：/preset <id> 切换默认人格（仅管理员）");
+    return `**${persona.id}**（${persona.name}）${description}${marker}`;
+  });
 
-  return lines.join("\n");
+  return commandCard({
+    title: "默认人格",
+    fields: [
+      {
+        label: "当前默认人格",
+        value: `${bot.personaId}${current === undefined ? "（人格文件缺失）" : `（${current.name}）`}`,
+      },
+    ],
+    sections: [{ title: "可用人格", markdown: lines.join("\n") }],
+    footer: "用法：/preset <id> 切换默认人格（仅管理员）",
+  });
 }
 
 /** 模型参数格式：单个 provider/id。 */
@@ -361,31 +445,34 @@ const MODEL_ID_PATTERN = /^[^/\s]+$/;
 const MODEL_USAGE = "用法：/model <provider>/<id> 切换默认模型；/model default 回到 Pi 默认模型。";
 
 /** 查看当前模型与可用模型，或切换 Bot 的默认模型。 */
-async function modelText(
+async function modelCard(
   services: CommandServices,
   bot: Bot,
   message: InboundMessage,
   targetKey: string,
-): Promise<string> {
+): Promise<CardBlock> {
   const argument = commandArgs(message)
     .split(/\s+/)
     .filter((part) => part !== "")[0];
 
   if (argument === undefined) {
-    return modelListText(services, bot, targetKey);
+    return modelListCard(services, bot, targetKey);
   }
 
   if (!bot.access.admins.includes(message.sender.id)) {
-    return "只有管理员可以切换模型。";
+    return warningCard({
+      title: "默认模型",
+      sections: [{ markdown: "只有管理员可以切换模型。" }],
+    });
   }
 
   if (argument === "default") {
-    return clearModelText(services, bot);
+    return clearModelCard(services, bot);
   }
 
   const requested = parseModelRef(argument);
   if (requested === undefined) {
-    return MODEL_USAGE;
+    return commandCard({ title: "默认模型", sections: [{ markdown: MODEL_USAGE }] });
   }
 
   const catalog = await services.modelCatalog();
@@ -394,90 +481,116 @@ async function modelText(
   );
 
   if (!known) {
-    return unavailableModelText(requested, catalog);
+    return unavailableModelCard(requested, catalog);
   }
 
   if (bot.model?.provider === requested.provider && bot.model.id === requested.id) {
-    return `当前默认模型已经是 ${formatModel(requested)}，无需切换。`;
+    return commandCard({
+      title: "默认模型",
+      sections: [{ markdown: `当前默认模型已经是 ${formatModel(requested)}，无需切换。` }],
+    });
   }
 
   await services.switchModel(bot.id, requested);
 
-  return [
-    `已把默认模型切换为 ${formatModel(requested)}。`,
-    "当前会话沿用原模型，发送 /new 后可使用新模型。",
-  ].join("\n");
+  return successCard({
+    title: "默认模型",
+    sections: [
+      { markdown: `已把默认模型切换为 ${formatModel(requested)}。` },
+      { markdown: "新会话将使用该模型；当前会话沿用原模型，发送 /new 后可使用新模型。" },
+    ],
+  });
 }
 
-async function clearModelText(services: CommandServices, bot: Bot): Promise<string> {
+async function clearModelCard(services: CommandServices, bot: Bot): Promise<CardBlock> {
   if (bot.model === undefined) {
-    return "当前已经是 Pi 默认模型，无需切换。";
+    return commandCard({
+      title: "默认模型",
+      sections: [{ markdown: "当前已经是 Pi 默认模型，无需切换。" }],
+    });
   }
 
   await services.switchModel(bot.id, undefined);
 
-  return [
-    "已清除默认模型，新会话使用 Pi 默认模型。",
-    "当前会话沿用原模型，发送 /new 后可使用 Pi 默认模型。",
-  ].join("\n");
+  return successCard({
+    title: "默认模型",
+    sections: [
+      { markdown: "已清除默认模型，新会话使用 Pi 默认模型。" },
+      { markdown: "当前会话沿用原模型，发送 /new 后可使用 Pi 默认模型。" },
+    ],
+  });
 }
 
-async function modelListText(
+async function modelListCard(
   services: CommandServices,
   bot: Bot,
   targetKey: string,
-): Promise<string> {
+): Promise<CardBlock> {
   const handle = services.router.getHandle(targetKey);
   const current = handle?.model;
   const catalog = await services.modelCatalog();
-  const lines = [
-    `当前会话模型：${current === undefined ? "未建立会话" : `${current.provider}/${current.id}`}`,
-    `Bot 默认模型：${bot.model === undefined ? "Pi 默认" : formatModel(bot.model)}`,
+  const fields = [
+    {
+      label: "当前会话模型",
+      value: current === undefined ? "未建立会话" : formatModel(current),
+    },
+    { label: "Bot 默认模型", value: bot.model === undefined ? "Pi 默认" : formatModel(bot.model) },
   ];
 
   if (catalog.available.length === 0) {
-    lines.push("可用模型：本机没有可用模型，请检查 Pi 的 auth.json 与 models.json。", MODEL_USAGE);
-
-    return lines.join("\n");
+    return commandCard({
+      title: "模型",
+      fields,
+      sections: [
+        {
+          markdown: "本机没有可用模型，请检查 Pi 的 auth.json 与 models.json。",
+        },
+      ],
+      footer: MODEL_USAGE,
+    });
   }
 
-  lines.push(
-    catalog.credentialsConfigured
-      ? "可用模型："
-      : "可用模型（未检测到凭据配置，列出本机注册的模型）：",
-  );
+  const lines = catalog.credentialsConfigured ? [] : ["未检测到凭据配置，下面列出本机注册的模型。"];
 
   for (const [provider, ids] of groupByProvider(catalog.available)) {
     const shown = ids.slice(0, 10);
     const rest = ids.length - shown.length;
     const suffix = rest > 0 ? ` …（还有 ${rest} 个）` : "";
-    lines.push(`- ${provider}: ${shown.join("，")}${suffix}`);
+    lines.push(`**${provider}**　${shown.join("，")}${suffix}`);
   }
 
-  lines.push(MODEL_USAGE);
-
-  return lines.join("\n");
+  return commandCard({
+    title: "模型",
+    fields,
+    sections: [{ title: "可用模型", markdown: lines.join("\n") }],
+    footer: MODEL_USAGE,
+  });
 }
 
-function unavailableModelText(requested: ModelRef, catalog: ModelCatalog): string {
+function unavailableModelCard(requested: ModelRef, catalog: ModelCatalog): CardBlock {
   const model = formatModel(requested);
   const providerKnown = catalog.providers.includes(requested.provider);
+  let hint: string;
 
   if (!providerKnown) {
     const providers = [...new Set(catalog.available.map((entry) => entry.provider))];
-    const hint =
+    hint =
       providers.length === 0
         ? "本机没有可用 provider，请检查 Pi 的 auth.json 与 models.json。"
         : `可用 provider：${providers.join("，")}`;
+  } else {
+    const ids = catalog.registered
+      .filter((entry) => entry.provider === requested.provider)
+      .map((entry) => entry.id);
 
-    return `模型不可用：${model}\n${hint}`;
+    hint = `${requested.provider} 的可用模型：${ids.join("，")}`;
   }
 
-  const ids = catalog.registered
-    .filter((entry) => entry.provider === requested.provider)
-    .map((entry) => entry.id);
-
-  return `模型不可用：${model}\n${requested.provider} 的可用模型：${ids.join("，")}`;
+  return errorCard({
+    title: "模型不可用",
+    fields: [{ label: "请求的模型", value: model }],
+    sections: [{ markdown: hint }],
+  });
 }
 
 function groupByProvider(models: readonly ModelRef[]): Map<string, string[]> {
@@ -525,29 +638,35 @@ const HISTORY_USAGE = `用法：/history [1-${HISTORY_MAX_LIMIT}]，默认 ${HIS
 const WORKSPACE_MAX_LENGTH = 4096;
 const WORKSPACE_USAGE = "用法：/workspace <绝对路径或 ~/路径>，/workspace default";
 
-async function workspaceText(
+async function workspaceCard(
   services: CommandServices,
   bot: Bot,
   message: InboundMessage,
   targetKey: string,
-): Promise<string> {
+): Promise<CardBlock> {
   const argument = commandArgs(message);
   const override = services.state.workspaces.findByTargetKey(targetKey);
 
   if (argument === "") {
-    return [
-      `当前工作区：${override?.workspace ?? bot.workspace}`,
-      `来源：${override === undefined ? "Bot 默认" : "聊天覆盖"}`,
-      `Bot 默认工作区：${bot.workspace}`,
-      WORKSPACE_USAGE,
-    ].join("\n");
+    return commandCard({
+      title: "工作区",
+      fields: [
+        { label: "当前工作区", value: override?.workspace ?? bot.workspace },
+        { label: "来源", value: override === undefined ? "Bot 默认" : "聊天覆盖" },
+        { label: "Bot 默认工作区", value: bot.workspace },
+      ],
+      footer: WORKSPACE_USAGE,
+    });
   }
 
   if (!bot.access.admins.includes(message.sender.id)) {
-    return "只有管理员可以切换工作区。";
+    return warningCard({
+      title: "工作区",
+      sections: [{ markdown: "只有管理员可以切换工作区。" }],
+    });
   }
 
-  const busy = busyText(services, targetKey);
+  const busy = busyCard(services, targetKey);
 
   if (argument === "default") {
     if (busy !== undefined) return busy;
@@ -555,22 +674,34 @@ async function workspaceText(
     services.deleteWorkspace(targetKey);
     services.router.evict(targetKey);
 
-    return "已恢复 Bot 默认工作区。下一条消息将按默认工作区打开当前会话文件。";
+    return successCard({
+      title: "工作区",
+      sections: [{ markdown: `已恢复 Bot 默认工作区：${bot.workspace}。` }],
+    });
   }
 
   if (argument.length > WORKSPACE_MAX_LENGTH) {
-    return `工作区路径长度不能超过 ${WORKSPACE_MAX_LENGTH}。`;
+    return warningCard({
+      title: "工作区",
+      sections: [{ markdown: `工作区路径长度不能超过 ${WORKSPACE_MAX_LENGTH}。` }],
+    });
   }
 
   if (!argument.startsWith("/") && !argument.startsWith("~/")) {
-    return "工作区必须是绝对路径或 ~/ 开头的路径。";
+    return warningCard({
+      title: "工作区",
+      sections: [{ markdown: "工作区必须是绝对路径或 ~/ 开头的路径。" }],
+    });
   }
 
   const workspace = resolveWorkspacePath(argument);
   const directory = await isDirectory(workspace);
 
   if (!directory) {
-    return `工作区必须是已存在的目录：${workspace}`;
+    return warningCard({
+      title: "工作区",
+      sections: [{ markdown: `工作区必须是已存在的目录：${workspace}` }],
+    });
   }
 
   if (busy !== undefined) return busy;
@@ -578,11 +709,17 @@ async function workspaceText(
   await services.setWorkspace(targetKey, workspace);
   services.router.evict(targetKey);
 
-  return `已切换工作区：${workspace}。下一条消息将按新工作区打开当前会话文件。`;
+  return successCard({
+    title: "工作区",
+    sections: [
+      { markdown: `已切换工作区：${workspace}。` },
+      { markdown: "下一条消息将按新工作区打开当前会话文件。" },
+    ],
+  });
 }
 
-/** 会话忙碌或队列非空时返回拒绝原因。 */
-function busyText(services: CommandServices, targetKey: string): string | undefined {
+/** 会话忙碌或队列非空时返回拒绝卡片。 */
+function busyCard(services: CommandServices, targetKey: string): CardBlock | undefined {
   const handle = services.router.getHandle(targetKey);
   const queued = services.state.turns
     .listByTarget(targetKey)
@@ -590,7 +727,10 @@ function busyText(services: CommandServices, targetKey: string): string | undefi
   const running = runningTurnId(services, targetKey) !== undefined;
 
   return handle?.isBusy === true || running || queued > 0
-    ? "当前会话正在执行或队列中有消息，暂时无法切换工作区。"
+    ? warningCard({
+        title: "工作区",
+        sections: [{ markdown: "当前会话正在执行或队列中有消息，暂时无法切换工作区。" }],
+      })
     : undefined;
 }
 
@@ -606,12 +746,12 @@ async function isDirectory(path: string): Promise<boolean> {
 }
 
 /** 查看当前会话最近的消息，不调用模型。 */
-async function historyText(
+async function historyCard(
   services: CommandServices,
   bot: Bot,
   message: InboundMessage,
   targetKey: string,
-): Promise<string> {
+): Promise<CardBlock> {
   const argument = commandArgs(message)
     .split(/\s+/)
     .filter((part) => part !== "")[0];
@@ -621,32 +761,39 @@ async function historyText(
     const parsed = Number(argument);
 
     if (!Number.isInteger(parsed) || parsed < 1 || parsed > HISTORY_MAX_LIMIT) {
-      return HISTORY_USAGE;
+      return commandCard({ title: "会话历史", sections: [{ markdown: HISTORY_USAGE }] });
     }
 
     limit = parsed;
   }
 
   if (services.state.bindings.findByTargetKey(targetKey) === undefined) {
-    return "当前没有已建立的会话，发送消息后会自动创建。";
+    return commandCard({
+      title: "会话历史",
+      sections: [{ markdown: "当前没有已建立的会话，发送消息后会自动创建。" }],
+    });
   }
 
   const handle = await services.router.resolve(bot, message);
   const entries = handle.history(limit);
 
   if (entries.length === 0) {
-    return "当前会话还没有消息。";
+    return commandCard({
+      title: "会话历史",
+      sections: [{ markdown: "当前会话还没有消息。" }],
+    });
   }
 
-  const lines = [`最近 ${entries.length} 条消息：`];
+  const lines = entries.map(
+    (entry) =>
+      `**${formatHistoryTime(entry.timestamp)}** ${roleLabel(entry.role)}：${truncate(entry.content)}`,
+  );
 
-  for (const entry of entries) {
-    lines.push(
-      `${formatHistoryTime(entry.timestamp)} ${roleLabel(entry.role)}：${truncate(entry.content)}`,
-    );
-  }
-
-  return lines.join("\n");
+  return commandCard({
+    title: `最近 ${entries.length} 条消息`,
+    sections: [{ markdown: lines.join("\n") }],
+    footer: HISTORY_USAGE,
+  });
 }
 
 function roleLabel(role: "user" | "assistant" | "tool"): string {

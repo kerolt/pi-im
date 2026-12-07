@@ -4,6 +4,8 @@ import {
   type LarkChannel,
   type LarkChannelOptions,
   type NormalizedMessage,
+  normalizeCardAction,
+  type RawCardActionEvent,
   type ResourceType,
   type SendInput,
   type SendOptions,
@@ -20,7 +22,8 @@ export interface FeishuStreamController {
 
 export interface FeishuTransportHandlers {
   message: (message: NormalizedMessage) => void | Promise<void>;
-  cardAction?: (event: CardActionEvent) => void | Promise<void>;
+  /** 返回卡片时用于更新被点击的卡片。 */
+  cardAction?: (event: CardActionEvent) => object | undefined | Promise<object | undefined>;
   error?: (error: unknown) => void;
   reconnecting?: () => void;
   reconnected?: () => void;
@@ -47,6 +50,11 @@ export interface FeishuSlashCommand {
 /** 应用级命令面板接口，SDK 没有对应的类型方法。 */
 const SLASH_COMMAND_API = "/open-apis/application/v7/app_slash_commands";
 
+/** SDK 的内部事件分发器，需要重新注册卡片回调才能返回更新后的卡片。 */
+interface ChannelEventDispatcher {
+  register(handles: Record<string, (event: unknown) => unknown>): unknown;
+}
+
 /**
  * 飞书传输层边界。生产环境始终包装官方 `LarkChannel`，
  * 测试不注入替代实现。
@@ -66,7 +74,6 @@ export interface FeishuTransport {
   /** 读取被回复消息的发送者，用于确认群聊回复针对当前 Bot。 */
   getMessage(messageId: string): Promise<FeishuMessageSender | undefined>;
   /** 更新已发送卡片的内容。 */
-  updateCard(messageId: string, card: object): Promise<void>;
   /** 当前 Bot 的 open_id，来自 SDK 连接后的机器人身份。 */
   botOpenId(): string | undefined;
   /** 用最小权限接口读取机器人自身信息，校验凭据与网络。 */
@@ -87,13 +94,36 @@ export function createRealFeishuTransport(options: LarkChannelOptions): FeishuTr
 }
 
 export function wrapLarkChannel(channel: LarkChannel): FeishuTransport {
+  let cardAction: FeishuTransportHandlers["cardAction"];
+
+  /** 卡片回调必须直接注册到 dispatcher，返回值才会作为回写卡片的响应。 */
+  const registerCardAction = (): void => {
+    if (cardAction === undefined) {
+      return;
+    }
+
+    const dispatcher = (channel as unknown as { dispatcher: ChannelEventDispatcher }).dispatcher;
+
+    dispatcher.register({
+      "card.action.trigger": async (raw: unknown) => {
+        const event = normalizeCardAction(raw as RawCardActionEvent, { includeRaw: true });
+
+        return event === null ? undefined : await cardAction?.(event);
+      },
+    });
+  };
+
   return {
-    connect: () => withTransportError("飞书连接", () => channel.connect()),
+    connect: async () => {
+      await withTransportError("飞书连接", () => channel.connect());
+      // connect 会重新注册内置处理器，晚于连接注册才能接管卡片回调。
+      registerCardAction();
+    },
     disconnect: () => withTransportError("飞书断开", () => channel.disconnect()),
-    subscribe: (handlers) =>
-      channel.on({
+    subscribe: (handlers) => {
+      cardAction = handlers.cardAction;
+      const unsubscribe = channel.on({
         message: handlers.message,
-        ...(handlers.cardAction === undefined ? {} : { cardAction: handlers.cardAction }),
         ...(handlers.error === undefined
           ? {}
           : {
@@ -102,7 +132,12 @@ export function wrapLarkChannel(channel: LarkChannel): FeishuTransport {
             }),
         ...(handlers.reconnecting === undefined ? {} : { reconnecting: handlers.reconnecting }),
         ...(handlers.reconnected === undefined ? {} : { reconnected: handlers.reconnected }),
-      }),
+      });
+
+      registerCardAction();
+
+      return unsubscribe;
+    },
     send: (to, input, options) =>
       withTransportError("飞书发送", () => channel.send(to, input, options)),
     stream: (to, producer, options) =>
@@ -165,8 +200,6 @@ export function wrapLarkChannel(channel: LarkChannel): FeishuTransport {
           ...(body.bot?.app_name === undefined ? {} : { name: body.bot.app_name }),
         };
       }),
-    updateCard: (messageId, card) =>
-      withTransportError("飞书更新卡片", () => channel.updateCard(messageId, card)),
     listSlashCommands: () =>
       withTransportError("飞书读取命令面板", async () => {
         const response = await channel.rawClient.request<unknown>({

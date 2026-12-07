@@ -29,9 +29,9 @@ describe("契约类型", () => {
     >();
   });
 
-  it("出站消息可以携带交互块", () => {
+  it("出站消息可以携带交互块与卡片", () => {
     expectTypeOf<OutboundMessage["blocks"][number]["kind"]>().toEqualTypeOf<
-      "text" | "image" | "file" | "interaction"
+      "text" | "image" | "file" | "interaction" | "card"
     >();
   });
 
