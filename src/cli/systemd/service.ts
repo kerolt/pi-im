@@ -1,8 +1,8 @@
 import { lstat, mkdir, readFile, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
+import { writeFileAtomic } from "../../core/config/atomic.js";
 import type { PiImPaths } from "../../core/config/paths.js";
-import { writeFileAtomic } from "../../core/config/store.js";
 import type { CliIo } from "../io.js";
 import {
   assertSystemdAvailable,

@@ -1,7 +1,7 @@
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import matter from "gray-matter";
-import { writeFileAtomic } from "../config/store.js";
+import { writeFileAtomic } from "../config/atomic.js";
 import { PersonaPresetIdSchema } from "../contracts/primitives.js";
 import { createParser } from "../contracts/validation.js";
 import { type PersonaPreset, parsePersonaPreset } from "../domain/persona.js";

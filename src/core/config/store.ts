@@ -1,8 +1,8 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { lock } from "proper-lockfile";
+import { writeFileAtomic } from "./atomic.js";
 import { ConfigError } from "./errors.js";
 import { parseConfigText, parseConfigValue } from "./loader.js";
 import {
@@ -144,26 +144,6 @@ export async function withDataDirLock<T>(dataDir: string, work: () => Promise<T>
     return await heldLocks.run(acquired, work);
   } finally {
     await release();
-  }
-}
-
-/** 同目录临时文件 + rename，保证读取方看到完整内容。 */
-export async function writeFileAtomic(
-  path: string,
-  content: string | Buffer,
-  mode: number,
-): Promise<void> {
-  const directory = dirname(path);
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-
-  const temporaryPath = join(directory, `.${randomUUID()}.tmp`);
-
-  try {
-    await writeFile(temporaryPath, content, { mode });
-    await rename(temporaryPath, path);
-  } catch (error) {
-    await rm(temporaryPath, { force: true });
-    throw error;
   }
 }
 
