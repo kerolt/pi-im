@@ -105,7 +105,7 @@ pi-im job list | show | add | update | remove | pause | resume | run | history
 - 任务结果只出现在目标聊天里，不进入聊天会话的历史。任务自身看不到创建它的那段对话，prompt 必须自包含。
 - 任务执行的并发与聊天回合的并发分开控制，`maxConcurrentTurns` 只约束入站消息。
 - 服务停止期间到期的轮次按补跑窗口处理，窗口外的轮次只留记录。
-- 调度依赖进程常驻。systemd 单元当前为 `Restart=on-failure`，需要单独评估是否改为 `Restart=always`。
+- 调度依赖进程常驻。systemd 单元使用 `Restart=always`，进程以 0 退出后仍会重新启动。
 - 失败会在聊天里出现，模型后端故障时用户能看到明确提示，不再静默。
 - 新增第三方依赖 `croner`；发布产物需要包含 `dist/skills/`，构建脚本相应增加复制步骤。
 - 现有外部机制在迁移完成后停用：系统 crontab 的两条日报与另一套 harness 的三条 rrule 任务。采集脚本保留，作为 `agent` 任务 prompt 里调用的确定性步骤。

@@ -58,7 +58,7 @@ describe("单元生成", () => {
     expect(content).toContain('Environment="PI_CODING_AGENT_DIR=/home/tester/.pi/agent"');
     expect(content).toContain("UnsetEnvironment=PI_IM_DATA_DIR");
     expect(content).toContain("ExecStart=/usr/bin/node /opt/pi-im/dist/cli/index.js run");
-    expect(content).toContain("Restart=on-failure");
+    expect(content).toContain("Restart=always");
     expect(content).toContain("RestartSec=5");
     expect(content).toContain("NoNewPrivileges=true");
     expect(content).toContain("WantedBy=default.target");

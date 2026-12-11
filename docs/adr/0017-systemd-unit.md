@@ -16,7 +16,7 @@ systemd 不使用交互式 Shell 的 PATH。用户服务需要稳定的 Node.js 
 - `WorkingDirectory` 为用户主目录。
 - `PI_CODING_AGENT_DIR` 指向 `~/.pi/agent`。
 - `ExecStart` 使用绝对 Node.js 路径、`dist/cli/index.js` 和 `run`。
-- `Restart=on-failure`。
+- `Restart=always`。
 - `RestartSec=5`。
 - `WantedBy=default.target`。
 - `NoNewPrivileges=true`。

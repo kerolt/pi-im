@@ -107,7 +107,7 @@ export function renderUnit(input: UnitInput): string {
     agentEnvironmentLine(input.agentDir),
     "UnsetEnvironment=PI_IM_DATA_DIR",
     `ExecStart=${renderExecStart([input.nodeExecutable, input.cliEntry, "run"])}`,
-    "Restart=on-failure",
+    "Restart=always",
     "RestartSec=5",
     "NoNewPrivileges=true",
     "",

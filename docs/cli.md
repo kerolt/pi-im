@@ -34,7 +34,7 @@
 
 ### 单元生成与归属
 
-`service install` 将单元写入用户配置目录（`$XDG_CONFIG_HOME/systemd/user`，默认 `~/.config/systemd/user`）的 `pi-im.service`。单元内容包括当前用户主目录、实际选中的 agent directory、解析后的 Node.js 与 CLI 入口绝对路径、`Restart=on-failure`、`RestartSec=5`、`NoNewPrivileges=true` 与 `WantedBy=default.target`；路径按 systemd 路径转义（空格、`%`），命令与 Environment 按各自规则转义，含控制字符的值直接拒绝。写完后依次执行 `daemon-reload`、`enable`、`start`。
+`service install` 将单元写入用户配置目录（`$XDG_CONFIG_HOME/systemd/user`，默认 `~/.config/systemd/user`）的 `pi-im.service`。单元内容包括当前用户主目录、实际选中的 agent directory、解析后的 Node.js 与 CLI 入口绝对路径、`Restart=always`、`RestartSec=5`、`NoNewPrivileges=true` 与 `WantedBy=default.target`；路径按 systemd 路径转义（空格、`%`），命令与 Environment 按各自规则转义，含控制字符的值直接拒绝。写完后依次执行 `daemon-reload`、`enable`、`start`。
 
 单元带注释形式的归属标记 `# X-PiIm-Managed=pi-im`。安装前读取管理器实际选中的 `FragmentPath`：目标文件缺少标记、或同名单元已从其他路径加载时拒绝覆盖；符号链接一律拒绝。`start`、`stop`、`restart` 与 `uninstall` 只操作 `FragmentPath` 指向的、带标记的普通单元文件。安装与卸载都不修改 linger，也不自动提权。
 

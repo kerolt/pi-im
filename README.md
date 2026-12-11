@@ -285,7 +285,7 @@ Pi 扩展通过 `ctx.ui` 发起的 `select`、`confirm` 与 `input` 请求会变
 
 ### systemd 用户服务
 
-`pi-im service install` 在 `<XDG_CONFIG_HOME>/systemd/user/pi-im.service`（默认 `~/.config/systemd/user/`）生成单元：`WorkingDirectory` 为当前用户主目录，`PI_CODING_AGENT_DIR` 指向实际选中的 agent directory，`ExecStart` 使用解析后的 Node.js 与 CLI 入口绝对路径，并带上 `Restart=on-failure`、`RestartSec=5`、`NoNewPrivileges=true` 与 `WantedBy=default.target`。写单元后依次执行 `systemctl --user daemon-reload`、`enable`、`start`。
+`pi-im service install` 在 `<XDG_CONFIG_HOME>/systemd/user/pi-im.service`（默认 `~/.config/systemd/user/`）生成单元：`WorkingDirectory` 为当前用户主目录，`PI_CODING_AGENT_DIR` 指向实际选中的 agent directory，`ExecStart` 使用解析后的 Node.js 与 CLI 入口绝对路径，并带上 `Restart=always`、`RestartSec=5`、`NoNewPrivileges=true` 与 `WantedBy=default.target`。写单元后依次执行 `systemctl --user daemon-reload`、`enable`、`start`。
 
 单元带 `# X-PiIm-Managed=pi-im` 注释归属标记。安装前读取管理器实际选中的 `FragmentPath`：已有同名但来自其他路径的单元、或目标文件缺少归属标记时直接拒绝；只有带标记的单元允许覆盖。符号链接一律拒绝，避免通过链接读取或改写外部文件。安装与卸载都不改变 linger，也不自动提权。
 
