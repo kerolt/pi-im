@@ -3,9 +3,11 @@ import { StateError } from "./errors.js";
 import {
   type InboundEventRecord,
   isTurnState,
+  JOB_DELIVERIES,
   JOB_KINDS,
   JOB_RUN_STATES,
   JOB_STATUSES,
+  type JobDelivery,
   type JobKind,
   type JobRunState,
   type JobStatus,
@@ -107,6 +109,11 @@ export function toScheduledJob(row: Row): ScheduledJob {
     throw new StateError(`未知的任务状态：${status}`);
   }
 
+  const delivery = readString(row, "delivery");
+  if (!(JOB_DELIVERIES as readonly string[]).includes(delivery)) {
+    throw new StateError(`未知的投递形式：${delivery}`);
+  }
+
   const threadId = readOptionalString(row, "thread_id");
   const prompt = readOptionalString(row, "prompt");
   const command = readOptionalString(row, "command");
@@ -132,6 +139,7 @@ export function toScheduledJob(row: Row): ScheduledJob {
     expression: readString(row, "expression"),
     timezone: readString(row, "timezone"),
     ...(catchUpMinutes === undefined ? {} : { catchUpMinutes }),
+    delivery: delivery as JobDelivery,
     status: status as JobStatus,
     failureCount: readNumber(row, "failure_count"),
     ...(nextRunAt === undefined ? {} : { nextRunAt }),

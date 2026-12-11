@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import type { ScheduledJob, ScheduledJobRun } from "../../core/state/types.js";
+import type { JobDelivery, ScheduledJob, ScheduledJobRun } from "../../core/state/types.js";
 import { CliError, controlRequest, isControlUnavailable } from "../client.js";
 import { printJson } from "../io.js";
 import { type ControlCommandOptions, printFields } from "./common.js";
@@ -62,6 +62,7 @@ export async function jobShowCommand(options: JobShowOptions): Promise<void> {
     ["Bot", job.botId],
     ["目标", `${job.channel} ${job.tenantOrDomain} ${job.chatId} ${job.threadId ?? "-"}`],
     ["日程", `${job.expression}（${job.timezone}）`],
+    ["投递", job.delivery === "card" ? "卡片" : "Markdown 消息"],
     ["下次执行", job.nextRunAt],
     ["最近执行", job.lastRunAt],
     ["失败次数", String(job.failureCount)],
@@ -86,6 +87,7 @@ export interface JobAddOptions extends ControlCommandOptions {
   expression: string;
   timezone?: string;
   catchUp?: number;
+  delivery?: JobDelivery;
 }
 
 export async function jobAddCommand(options: JobAddOptions): Promise<void> {
@@ -104,6 +106,7 @@ export async function jobAddCommand(options: JobAddOptions): Promise<void> {
     expression: options.expression,
     ...(options.timezone === undefined ? {} : { timezone: options.timezone }),
     ...(options.catchUp === undefined ? {} : { catchUpMinutes: options.catchUp }),
+    ...(options.delivery === undefined ? {} : { delivery: options.delivery }),
   });
 
   printJobResult(options, job, "已创建定时任务");
@@ -119,6 +122,7 @@ export interface JobUpdateOptions extends ControlCommandOptions {
   expression?: string;
   timezone?: string;
   catchUp?: number;
+  delivery?: JobDelivery;
 }
 
 export async function jobUpdateCommand(options: JobUpdateOptions): Promise<void> {
@@ -135,6 +139,7 @@ export async function jobUpdateCommand(options: JobUpdateOptions): Promise<void>
       ...(options.expression === undefined ? {} : { expression: options.expression }),
       ...(options.timezone === undefined ? {} : { timezone: options.timezone }),
       ...(options.catchUp === undefined ? {} : { catchUpMinutes: options.catchUp }),
+      ...(options.delivery === undefined ? {} : { delivery: options.delivery }),
     },
   );
 

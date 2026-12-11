@@ -1,5 +1,6 @@
 import { type Static, Type } from "typebox";
 import { createParser } from "../contracts/validation.js";
+import type { JobDelivery } from "../state/types.js";
 import { ControlError } from "./errors.js";
 
 const TITLE = Type.String({ minLength: 1, maxLength: 128 });
@@ -7,6 +8,7 @@ const BODY = Type.String({ minLength: 1, maxLength: 65536 });
 const EXPRESSION = Type.String({ minLength: 1, maxLength: 256 });
 const TIMEZONE = Type.String({ minLength: 1, maxLength: 128 });
 const MODEL = Type.String({ minLength: 3, maxLength: 256 });
+const DELIVERY = Type.Union([Type.Literal("markdown"), Type.Literal("card")]);
 
 /** `POST /v1/jobs` 请求体。目标与内容由操作者显式指定。 */
 export const CreateJobBodySchema = Type.Object(
@@ -23,6 +25,7 @@ export const CreateJobBodySchema = Type.Object(
     expression: EXPRESSION,
     timezone: Type.Optional(TIMEZONE),
     catchUpMinutes: Type.Optional(Type.Integer({ minimum: 0, maximum: 10080 })),
+    delivery: Type.Optional(DELIVERY),
   },
   { additionalProperties: false },
 );
@@ -43,6 +46,7 @@ export const UpdateJobBodySchema = Type.Object(
     catchUpMinutes: Type.Optional(
       Type.Union([Type.Integer({ minimum: 0, maximum: 10080 }), Type.Null()]),
     ),
+    delivery: Type.Optional(DELIVERY),
   },
   { additionalProperties: false },
 );
@@ -60,6 +64,7 @@ export interface JobPatch {
   expression?: string;
   timezone?: string;
   catchUpMinutes?: number | null;
+  delivery?: JobDelivery;
 }
 
 export function toJobPatch(body: UpdateJobBody): JobPatch {
@@ -73,6 +78,7 @@ export function toJobPatch(body: UpdateJobBody): JobPatch {
     ...(body.expression === undefined ? {} : { expression: body.expression }),
     ...(body.timezone === undefined ? {} : { timezone: body.timezone }),
     ...(body.catchUpMinutes === undefined ? {} : { catchUpMinutes: body.catchUpMinutes }),
+    ...(body.delivery === undefined ? {} : { delivery: body.delivery }),
   };
 }
 

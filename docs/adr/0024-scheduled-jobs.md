@@ -53,6 +53,8 @@ pi-im 目前只有入站消息驱动的回合。周期性的推送任务需要�
 
 结果通过渠道适配器的 `send()` 整条发出，目标取任务记录里的 `botId + channel + tenantOrDomain + chatId + threadId`，文本格式按渠道的 Markdown 能力选择。任务结果不建流式卡片，一条消息就是一次运行的全部输出。
 
+每个任务有一个投递形式字段 `delivery`，取 `markdown`（默认）或 `card`。`markdown` 发一条 Markdown 消息；`card` 发一张渠道卡片：结果的首个 Markdown 标题行做卡片标题，其余正文按每段不超过 8000 字符切开。渠道不具备卡片能力时本次运行按失败结算，不退回文本。
+
 发送结果不确定时不重发，与 ADR 0012 的投递原则一致，结果写入运行记录的 `state` 与 `message_id`。
 
 ### 调度

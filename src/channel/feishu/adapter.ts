@@ -38,6 +38,7 @@ import {
   buildContentCard,
   buildInteractionCard,
   buildInteractionResultCard,
+  buildMarkdownCard,
   cardCallbackResponse,
   cardInputOf,
   parseCardActionValue,
@@ -532,7 +533,9 @@ function sendInputOf(block: OutboundMessage["blocks"][number]): SendInput {
     case "interaction":
       return { card: buildInteractionCard(cardInputOf(block)) };
     case "card":
-      return { card: buildContentCard(block) };
+      return {
+        card: block.markdown === undefined ? buildContentCard(block) : buildMarkdownCard(block),
+      };
   }
 }
 

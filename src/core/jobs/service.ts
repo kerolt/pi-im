@@ -5,7 +5,13 @@ import type { MessageActor } from "../contracts/primitives.js";
 import { type DeliveryTarget, deliveryTargetKey } from "../contracts/target.js";
 import type { Bot, ModelRef } from "../domain/bot.js";
 import type { StateStore } from "../state/store.js";
-import type { JobKind, ScheduledJob, ScheduledJobPatch, ScheduledJobRun } from "../state/types.js";
+import type {
+  JobDelivery,
+  JobKind,
+  ScheduledJob,
+  ScheduledJobPatch,
+  ScheduledJobRun,
+} from "../state/types.js";
 import { JobError, nextOccurrence, parseJobSchedule } from "./schedule.js";
 
 /** 任务创建与修改的输入。投递目标与创建者由服务端补齐。 */
@@ -24,6 +30,7 @@ export interface CreateJobInput {
   expression: string;
   timezone?: string;
   catchUpMinutes?: number;
+  delivery?: JobDelivery;
 }
 
 export interface UpdateJobInput {
@@ -34,6 +41,7 @@ export interface UpdateJobInput {
   expression?: string;
   timezone?: string;
   catchUpMinutes?: number | null;
+  delivery?: JobDelivery;
 }
 
 export interface JobActor {
@@ -150,6 +158,7 @@ export class ScheduleService {
       expression,
       timezone,
       ...(catchUpMinutes === undefined ? {} : { catchUpMinutes }),
+      ...(input.delivery === undefined ? {} : { delivery: input.delivery }),
       nextRunAt: nextRunAt.toISOString(),
     });
   }
@@ -181,6 +190,7 @@ export class ScheduleService {
     const patch: ScheduledJobPatch = {
       expression,
       timezone,
+      ...(input.delivery === undefined ? {} : { delivery: input.delivery }),
       ...(input.title === undefined ? {} : { title: input.title.trim() }),
       ...(input.prompt === undefined ? {} : { prompt: input.prompt }),
       ...(input.command === undefined ? {} : { command: input.command }),

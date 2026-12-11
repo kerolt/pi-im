@@ -51,6 +51,16 @@ describe("定时任务创建校验", () => {
     expect(job.nextRunAt).toBe("2026-12-10T00:05:00.000Z");
   });
 
+  it("投递形式默认 markdown，可以改成卡片", () => {
+    const job = createCommandJob();
+
+    expect(job.delivery).toBe("markdown");
+
+    const card = env.service.update(job.id, { delivery: "card" });
+
+    expect(card.delivery).toBe("card");
+  });
+
   it("agent 任务缺少 prompt 时拒绝", () => {
     expect(() => env.service.create({ ...baseInput(), kind: "agent" })).toThrow(
       "agent 任务需要非空的 prompt",

@@ -14,7 +14,7 @@ import type {
 } from "./types.js";
 
 const JOB_COLUMNS =
-  "id, bot_id, channel, tenant_or_domain, chat_id, thread_id, creator_id, creator_name, title, kind, prompt, command, model, expression, timezone, catch_up_minutes, status, failure_count, next_run_at, last_run_at, created_at, updated_at";
+  "id, bot_id, channel, tenant_or_domain, chat_id, thread_id, creator_id, creator_name, title, kind, prompt, command, model, expression, timezone, catch_up_minutes, delivery, status, failure_count, next_run_at, last_run_at, created_at, updated_at";
 
 const RUN_COLUMNS =
   "id, job_id, occurrence_at, state, session_file, message_id, error, started_at, finished_at";
@@ -34,7 +34,7 @@ export class ScheduledJobRepository {
       .prepare(
         `
           INSERT INTO scheduled_jobs (${JOB_COLUMNS})
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, ?, ?)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, NULL, ?, ?)
         `,
       )
       .run(
@@ -54,6 +54,7 @@ export class ScheduledJobRepository {
         input.expression,
         input.timezone,
         input.catchUpMinutes ?? null,
+        input.delivery ?? "markdown",
         input.status ?? "active",
         input.nextRunAt ?? null,
         now,
@@ -133,6 +134,7 @@ export class ScheduledJobRepository {
             expression = ?,
             timezone = ?,
             catch_up_minutes = ?,
+            delivery = ?,
             status = ?,
             next_run_at = ?,
             failure_count = ?,
@@ -148,6 +150,7 @@ export class ScheduledJobRepository {
         patch.expression ?? existing.expression,
         patch.timezone ?? existing.timezone,
         catchUpMinutes ?? null,
+        patch.delivery ?? existing.delivery,
         patch.status ?? existing.status,
         nextRunAt ?? null,
         patch.failureCount ?? existing.failureCount,

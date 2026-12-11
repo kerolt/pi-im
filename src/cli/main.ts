@@ -613,6 +613,7 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
     .option("--model <provider/id>", "任务模型")
     .option("--timezone <tz>", "IANA 时区")
     .option("--catch-up <minutes>", "补跑窗口，单位分钟")
+    .option("--delivery <form>", "markdown 或 card，省略时为 markdown")
     .option("--json", "JSON 输出")
     .action(
       async (
@@ -630,10 +631,12 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
           model?: string;
           timezone?: string;
           catchUp?: string;
+          delivery?: string;
         },
       ) => {
         const { jobAddCommand } = await import("./commands/job.js");
         const kind = parseKind(options.kind);
+        const delivery = parseDelivery(options.delivery);
         const catchUp = parseNumber(options.catchUp, "--catch-up");
 
         await jobAddCommand({
@@ -651,6 +654,7 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
           ...(options.model === undefined ? {} : { model: options.model }),
           ...(options.timezone === undefined ? {} : { timezone: options.timezone }),
           ...(catchUp === undefined ? {} : { catchUp }),
+          ...(delivery === undefined ? {} : { delivery }),
           json: options.json ?? false,
           io,
         });
@@ -669,6 +673,7 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
     .option("--expression <expr>", "五段 cron 或一次性 ISO 时间点")
     .option("--timezone <tz>", "IANA 时区")
     .option("--catch-up <minutes>", "补跑窗口，单位分钟")
+    .option("--delivery <form>", "markdown 或 card，省略时保持原值")
     .option("--json", "JSON 输出")
     .action(
       async (
@@ -682,10 +687,12 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
           expression?: string;
           timezone?: string;
           catchUp?: string;
+          delivery?: string;
         },
       ) => {
         const { jobUpdateCommand } = await import("./commands/job.js");
         const catchUp = parseNumber(options.catchUp, "--catch-up");
+        const delivery = parseDelivery(options.delivery);
 
         await jobUpdateCommand({
           id,
@@ -698,6 +705,7 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
           ...(options.expression === undefined ? {} : { expression: options.expression }),
           ...(options.timezone === undefined ? {} : { timezone: options.timezone }),
           ...(catchUp === undefined ? {} : { catchUp }),
+          ...(delivery === undefined ? {} : { delivery }),
           json: options.json ?? false,
           io,
         });
@@ -773,6 +781,18 @@ function parseKind(value: string | undefined): "agent" | "command" | undefined {
 
   if (value !== "agent" && value !== "command") {
     throw new Error(`--kind 只能是 agent 或 command：${value}`);
+  }
+
+  return value;
+}
+
+function parseDelivery(value: string | undefined): "markdown" | "card" | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+
+  if (value !== "markdown" && value !== "card") {
+    throw new Error(`--delivery 只能是 markdown 或 card：${value}`);
   }
 
   return value;

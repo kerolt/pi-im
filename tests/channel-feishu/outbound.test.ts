@@ -108,6 +108,31 @@ describe("飞书出站转换", () => {
     });
   });
 
+  it("带 Markdown 正文的卡片块使用 card 2.0", () => {
+    const steps = buildOutboundSendSteps({
+      target,
+      blocks: [
+        {
+          kind: "card",
+          title: "科技日报 12月10日",
+          markdown: "### AI\n\n- 第一条",
+        },
+      ],
+    });
+
+    expect(steps[0]?.input).toEqual({
+      card: {
+        schema: "2.0",
+        config: { wide_screen_mode: true },
+        header: {
+          template: "blue",
+          title: { tag: "plain_text", content: "科技日报 12月10日" },
+        },
+        body: { elements: [{ tag: "markdown", content: "### AI\n\n- 第一条" }] },
+      },
+    });
+  });
+
   it("拒绝渠道平台文件键", () => {
     const message: OutboundMessage = {
       target,

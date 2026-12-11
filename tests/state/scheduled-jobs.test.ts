@@ -51,7 +51,7 @@ describe("迁移 7", () => {
 
     store = StateStore.open({ path: temp.path });
 
-    expect(store.schemaVersion()).toBe(7);
+    expect(store.schemaVersion()).toBe(8);
     expect(store.scheduledJobs.list()).toEqual([]);
     expect(store.scheduledJobRuns.listByJob("missing")).toEqual([]);
   });
@@ -65,8 +65,8 @@ describe("迁移 7", () => {
     raw.close();
     store = StateStore.open({ path: temp.path });
 
-    expect(version).toBe(7);
-    expect(store.schemaVersion()).toBe(7);
+    expect(version).toBe(8);
+    expect(store.schemaVersion()).toBe(8);
   });
 });
 
@@ -79,6 +79,17 @@ describe("定时任务仓储", () => {
     expect(job.status).toBe("active");
     expect(job.failureCount).toBe(0);
     expect(job.creatorId).toBe("ou_admin");
+    expect(job.delivery).toBe("markdown");
+  });
+
+  it("保存与修改投递形式", () => {
+    const job = store.scheduledJobs.insert(jobInput({ delivery: "card" }));
+
+    expect(job.delivery).toBe("card");
+
+    const updated = store.scheduledJobs.update(job.id, { delivery: "markdown" });
+
+    expect(updated.delivery).toBe("markdown");
   });
 
   it("按状态筛选并统计。", () => {

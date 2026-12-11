@@ -23,6 +23,7 @@ const JobToolParams = Type.Object(
     timezone: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
     model: Type.Optional(Type.String({ minLength: 3, maxLength: 256 })),
     catchUpMinutes: Type.Optional(Type.Integer({ minimum: 0, maximum: 10080 })),
+    delivery: Type.Optional(Type.Union([Type.Literal("markdown"), Type.Literal("card")])),
   },
   { additionalProperties: false },
 );
@@ -45,6 +46,7 @@ export function createJobTool(
       "action=create 需要 title、kind，kind=agent 时提供 prompt，kind=command 时提供 command；",
       "expression 是五段 cron（如 `0 9 * * 1-5`）或带时区标记的一次性 ISO 时间点。",
       "timezone 为 IANA 时区，省略时使用默认时区；model 使用 provider/id，省略时按 Bot 与 Pi 默认模型。",
+      "delivery 为 markdown 或 card，省略时为 markdown 消息。",
       "action=list 列出任务；pause/resume/run/remove 需要 id。",
     ].join(""),
     parameters: JobToolParams,
@@ -100,6 +102,7 @@ async function runJobAction(
       expression: requireField(params.expression, "expression"),
       ...(params.timezone === undefined ? {} : { timezone: params.timezone }),
       ...(params.catchUpMinutes === undefined ? {} : { catchUpMinutes: params.catchUpMinutes }),
+      ...(params.delivery === undefined ? {} : { delivery: params.delivery }),
     });
 
     return `已创建定时任务 ${job.id}：${job.title}，下次执行 ${job.nextRunAt ?? "无"}`;

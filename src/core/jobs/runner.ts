@@ -4,6 +4,7 @@ import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { ResolvedJobsConfig } from "../config/schema.js";
+import type { CardBlock } from "../contracts/blocks.js";
 import type { ChannelAdapter } from "../contracts/channel.js";
 import { assertOutboundSupported } from "../contracts/channel.js";
 import type { DeliveryReceipt } from "../contracts/delivery.js";
@@ -536,13 +537,16 @@ export class JobRunner {
     });
     const message: OutboundMessage = {
       target,
-      blocks: [
-        {
-          kind: "text",
-          text,
-          format: adapter.capabilities.markdown ? "markdown" : "plain",
-        },
-      ],
+      blocks:
+        job.delivery === "card"
+          ? [cardBlockOf(job, text)]
+          : [
+              {
+                kind: "text",
+                text,
+                format: adapter.capabilities.markdown ? "markdown" : "plain",
+              },
+            ],
     };
 
     assertOutboundSupported(message, adapter.capabilities);
@@ -665,4 +669,22 @@ function summarizeStderr(stderr: string): string {
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * 把任务结果包装成卡片：首个标题行做卡片标题，其余正文作为 Markdown 正文。
+ * 正文没有标题行时用任务标题。
+ */
+function cardBlockOf(job: ScheduledJob, text: string): CardBlock {
+  const trimmed = text.trim();
+  const lines = trimmed.split("\n");
+  const heading = /^#{1,6}\s+(.+)$/.exec(lines[0]?.trim() ?? "");
+  const title = (heading?.[1]?.trim() ?? job.title).slice(0, 128);
+  const body = (heading === null ? trimmed : lines.slice(1).join("\n")).trim();
+
+  return {
+    kind: "card",
+    title,
+    markdown: body === "" ? trimmed : body,
+  };
 }

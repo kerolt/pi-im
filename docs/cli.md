@@ -140,14 +140,14 @@ Bot 配置包含渠道、凭据引用、默认 PersonaPreset、模型、工作�
 | `pi-im job list [--bot <id>]` | 列出定时任务 |
 | `pi-im job show <id>` | 查看任务定义与调度位置 |
 | `pi-im job add` | 创建任务，需要 `--bot`、`--chat`、`--title`、`--expression`，内容用 `--prompt-file` 或 `--command` 提供 |
-| `pi-im job update <id>` | 修改标题、内容、模型、日程、时区或补跑窗口 |
+| `pi-im job update <id>` | 修改标题、内容、模型、日程、时区、补跑窗口或投递形式 |
 | `pi-im job remove <id>` | 删除任务与运行记录 |
 | `pi-im job pause <id>` | 暂停任务 |
 | `pi-im job resume <id>` | 恢复任务并按当前时间重算下次执行 |
 | `pi-im job run <id>` | 立即执行一次，不改变下次执行时间 |
 | `pi-im job history <id>` | 查看最近运行记录与任务会话文件 |
 
-`add` 与 `update` 的 `--expression` 接受五段 cron 或带时区标记的 ISO 时间点；`--timezone` 省略时使用 `runtime.jobs.defaultTimezone`。`--thread` 指定话题，`--tenant` 省略时按已有会话绑定推导。命令通过控制服务执行，控制服务未运行时直接报错。
+`add` 与 `update` 的 `--expression` 接受五段 cron 或带时区标记的 ISO 时间点；`--timezone` 省略时使用 `runtime.jobs.defaultTimezone`。`--thread` 指定话题，`--tenant` 省略时按已有会话绑定推导。`--delivery` 取 `markdown`（默认）或 `card`；`card` 把结果发成渠道卡片，首个 Markdown 标题行做卡片标题，其余正文按段落切开，渠道不支持卡片时本次运行判为失败。命令通过控制服务执行，控制服务未运行时直接报错。
 
 任务运行不创建聊天回合与会话绑定：`agent` 任务在 `<dataDir>/sessions/jobs/<jobId>/` 下打开临时会话，`command` 任务用 `/bin/sh -c` 执行并以标准输出作为结果。结果整条发送到任务记录中的聊天与线程；发送结果未知时运行记录写为 `unknown` 并停止自动重发。执行失败向目标聊天发送包含任务标题与错误的提示，连续失败五次自动暂停。
 

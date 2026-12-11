@@ -175,6 +175,11 @@ export const JOB_KINDS = ["agent", "command"] as const;
 
 export type JobKind = (typeof JOB_KINDS)[number];
 
+/** 任务结果的投递形式：Markdown 消息或渠道卡片。 */
+export const JOB_DELIVERIES = ["markdown", "card"] as const;
+
+export type JobDelivery = (typeof JOB_DELIVERIES)[number];
+
 /** 定时任务的生命周期状态。`done` 只用于一次性任务。 */
 export const JOB_STATUSES = ["active", "paused", "done"] as const;
 
@@ -218,6 +223,7 @@ export interface ScheduledJob {
   expression: string;
   timezone: string;
   catchUpMinutes?: number;
+  delivery: JobDelivery;
   status: JobStatus;
   failureCount: number;
   nextRunAt?: string;
@@ -243,6 +249,7 @@ export interface ScheduledJobInput {
   expression: string;
   timezone: string;
   catchUpMinutes?: number;
+  delivery?: JobDelivery;
   status?: JobStatus;
   nextRunAt?: string;
 }
@@ -256,6 +263,7 @@ export interface ScheduledJobPatch {
   expression?: string;
   timezone?: string;
   catchUpMinutes?: number | null;
+  delivery?: JobDelivery;
   status?: JobStatus;
   nextRunAt?: string | null;
   failureCount?: number;

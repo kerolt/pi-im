@@ -169,6 +169,8 @@ export const CardBlockSchema = Type.Object(
     kind: Type.Literal("card"),
     title: Type.String({ minLength: 1, maxLength: 128 }),
     tone: Type.Optional(CardToneSchema),
+    /** 整段 Markdown 正文，设置后按渠道的 Markdown 卡片渲染，支持标题与列表。 */
+    markdown: Type.Optional(Type.String({ minLength: 1, maxLength: 30_000 })),
     fields: Type.Optional(Type.Array(CardFieldSchema, { maxItems: 24 })),
     entries: Type.Optional(CardEntriesSchema),
     sections: Type.Optional(Type.Array(CardSectionSchema, { maxItems: 12 })),

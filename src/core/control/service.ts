@@ -165,6 +165,7 @@ export class ControlService {
         expression: body.expression,
         ...(body.timezone === undefined ? {} : { timezone: body.timezone }),
         ...(body.catchUpMinutes === undefined ? {} : { catchUpMinutes: body.catchUpMinutes }),
+        ...(body.delivery === undefined ? {} : { delivery: body.delivery }),
       }),
     );
   }

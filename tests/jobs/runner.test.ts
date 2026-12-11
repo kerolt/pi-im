@@ -318,6 +318,41 @@ describe("失败可见", () => {
   });
 });
 
+describe("卡片投递", () => {
+  it("card 任务把首个标题行当作卡片标题，其余正文放进段落", async () => {
+    const job = createJob({
+      delivery: "card",
+      command: "printf '## 科技日报 12月10日\\n\\n- 第一条\\n- 第二条'",
+    });
+
+    await env.service.runNow(job.id);
+
+    expect(env.adapter.sent[0]?.blocks).toEqual([
+      {
+        kind: "card",
+        title: "科技日报 12月10日",
+        markdown: "- 第一条\n- 第二条",
+      },
+    ]);
+  });
+
+  it("正文没有标题行时用任务标题", async () => {
+    const job = createJob({ delivery: "card" });
+
+    await env.service.runNow(job.id);
+
+    expect(env.adapter.sent[0]?.blocks).toEqual([{ kind: "card", title: "日报", markdown: "ok" }]);
+  });
+
+  it("markdown 任务仍然发送文本块", async () => {
+    const job = createJob();
+
+    await env.service.runNow(job.id);
+
+    expect(env.adapter.sent[0]?.blocks).toEqual([{ kind: "text", text: "ok", format: "markdown" }]);
+  });
+});
+
 describe("投递结果未知", () => {
   it("记录 unknown 与消息 ID 并停止自动重发", async () => {
     const job = createJob();

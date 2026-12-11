@@ -222,6 +222,17 @@ export const MIGRATIONS: readonly Migration[] = [
       `,
     ],
   },
+  {
+    version: 8,
+    name: "scheduled_job_delivery",
+    statements: [
+      `
+        ALTER TABLE scheduled_jobs
+          ADD COLUMN delivery TEXT NOT NULL DEFAULT 'markdown'
+          CHECK (delivery IN ('markdown', 'card'))
+      `,
+    ],
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS.reduce(

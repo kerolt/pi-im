@@ -89,6 +89,69 @@ export interface ContentCard {
   elements: ContentCardElement[];
 }
 
+/** Markdown 正文卡片：card 2.0 的 markdown 元素支持标题与列表。 */
+export interface MarkdownCard {
+  schema: "2.0";
+  config: { wide_screen_mode: boolean };
+  header: { template: string; title: { tag: "plain_text"; content: string } };
+  body: { elements: Array<{ tag: "markdown"; content: string }> };
+}
+
+/** Markdown 元素的内容上限，超过后按行切开。 */
+const MARKDOWN_ELEMENT_CHARS = 8000;
+
+/** 把 Markdown 正文转成 card 2.0 卡片，正文按行切成多个元素。 */
+export function buildMarkdownCard(block: CardBlock): MarkdownCard {
+  const elements = splitMarkdown(block.markdown ?? "").map((content) => ({
+    tag: "markdown" as const,
+    content,
+  }));
+
+  return {
+    schema: "2.0",
+    config: { wide_screen_mode: true },
+    header: {
+      template: TONE_TEMPLATE[block.tone ?? "info"],
+      title: { tag: "plain_text", content: block.title },
+    },
+    body: { elements },
+  };
+}
+
+/** 按行切分，单行超过上限时再按字符切开。 */
+function splitMarkdown(markdown: string): string[] {
+  const chunks: string[] = [];
+  let current = "";
+
+  for (const line of markdown.split("\n")) {
+    const candidate = current === "" ? line : `${current}\n${line}`;
+
+    if (candidate.length <= MARKDOWN_ELEMENT_CHARS) {
+      current = candidate;
+      continue;
+    }
+
+    if (current !== "") {
+      chunks.push(current);
+    }
+
+    let rest = line;
+
+    while (rest.length > MARKDOWN_ELEMENT_CHARS) {
+      chunks.push(rest.slice(0, MARKDOWN_ELEMENT_CHARS));
+      rest = rest.slice(MARKDOWN_ELEMENT_CHARS);
+    }
+
+    current = rest;
+  }
+
+  if (current !== "") {
+    chunks.push(current);
+  }
+
+  return chunks;
+}
+
 /** 把命令回复卡片转换为飞书卡片 JSON。 */
 export function buildContentCard(block: CardBlock): ContentCard {
   const elements: ContentCardElement[] = [];
