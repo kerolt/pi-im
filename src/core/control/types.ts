@@ -1,7 +1,7 @@
 import type { ChannelCommandPanelReport, ChannelConnectionState } from "../contracts/channel.js";
 import type { Bot } from "../domain/bot.js";
 import type { PersonaPreset } from "../domain/persona.js";
-import type { StateDatabaseInfo, TurnState } from "../state/types.js";
+import type { JobCounts, StateDatabaseInfo, TurnState } from "../state/types.js";
 
 export interface GatewayStatus {
   pid: number;
@@ -26,6 +26,7 @@ export interface StatusResponse {
   queue: Record<TurnState, number>;
   database: StateDatabaseInfo;
   sessions: { bindings: number };
+  jobs: JobCounts;
 }
 
 export interface BotSummary {

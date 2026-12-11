@@ -4,9 +4,11 @@ import { connect } from "node:net";
 import { dirname } from "node:path";
 import { Type } from "typebox";
 import { ContractError, createParser } from "../contracts/validation.js";
+import { JobError } from "../jobs/schedule.js";
 import { StateError } from "../state/errors.js";
 import type { TurnResolutionAction } from "../state/types.js";
 import { ControlError } from "./errors.js";
+import { parseCreateJobBody, parseUpdateJobBody } from "./jobs.js";
 import { parseSendBody } from "./send.js";
 import type { ControlService } from "./service.js";
 import { parseBindSessionBody, parseUnbindSessionBody } from "./sessions.js";
@@ -126,11 +128,14 @@ export class ControlServer {
         return;
       }
 
-      if (error instanceof ContractError || error instanceof StateError) {
+      if (
+        error instanceof ContractError ||
+        error instanceof StateError ||
+        error instanceof JobError
+      ) {
         writeJson(response, 400, { error: error.message });
         return;
       }
-
       writeJson(response, 500, {
         error: error instanceof Error ? error.message : String(error),
       });
@@ -162,6 +167,20 @@ export class ControlServer {
 
       if (path === "/v1/turns/unknown") {
         return service.listUnknownTurns();
+      }
+
+      if (path === "/v1/jobs") {
+        return service.listJobs();
+      }
+
+      const jobId = matchPath(path, /^\/v1\/jobs\/([^/]+)$/);
+      if (jobId !== undefined) {
+        return service.getJob(jobId);
+      }
+
+      const jobRunsId = matchPath(path, /^\/v1\/jobs\/([^/]+)\/runs$/);
+      if (jobRunsId !== undefined) {
+        return service.listJobRuns(jobRunsId);
       }
 
       const botId = matchPath(path, /^\/v1\/bots\/([^/]+)$/);
@@ -203,6 +222,26 @@ export class ControlServer {
         return service.unbindSession(body);
       }
 
+      if (path === "/v1/jobs") {
+        const raw = await readBody(request);
+        const body = parseCreateJobBody(parseBodyValue(raw));
+
+        return service.createJob(body);
+      }
+
+      const updateJobId = matchPath(path, /^\/v1\/jobs\/([^/]+)$/);
+      if (updateJobId !== undefined) {
+        const raw = await readBody(request);
+        const body = parseUpdateJobBody(parseBodyValue(raw));
+
+        return service.updateJob(updateJobId, body);
+      }
+
+      const jobAction = matchPath(path, /^\/v1\/jobs\/([^/]+)\/(pause|resume|run|remove)$/);
+      if (jobAction !== undefined) {
+        return dispatchJobAction(service, path, jobAction);
+      }
+
       const connectBotId = matchPath(path, /^\/v1\/bots\/([^/]+)\/connect$/);
       if (connectBotId !== undefined) {
         return service.connectBot(connectBotId);
@@ -234,6 +273,19 @@ export class ControlServer {
 
 function resolveActionOf(body: ResolveUnknownBody): TurnResolutionAction {
   return typeof body === "string" ? body : body.action;
+}
+
+/** 立即执行、暂停、恢复与删除共用同一组路径后缀。 */
+function dispatchJobAction(
+  service: ControlService,
+  path: string,
+  jobId: string,
+): unknown | Promise<unknown> {
+  if (path.endsWith("/pause")) return service.pauseJob(jobId);
+  if (path.endsWith("/resume")) return service.resumeJob(jobId);
+  if (path.endsWith("/run")) return service.runJob(jobId);
+
+  return service.removeJob(jobId);
 }
 
 /** JSON 请求体解析为值，非 JSON 文本按纯文本处理。 */

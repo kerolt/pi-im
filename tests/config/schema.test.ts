@@ -3,6 +3,7 @@ import {
   defaultPiImConfig,
   PiImConfigSchema,
   parsePiImConfig,
+  resolveJobsConfig,
 } from "../../src/core/config/schema.js";
 import { botConfig } from "./fixtures.js";
 
@@ -59,6 +60,46 @@ describe("PiImConfig", () => {
     expect(() => parsePiImConfig({ ...validConfig, logging: { level: "debug" } })).toThrow(
       "PiImConfig 校验失败",
     );
+  });
+
+  it("接受省略 runtime.jobs 的旧配置", () => {
+    const config = parsePiImConfig(validConfig);
+
+    expect(config.runtime.jobs).toBeUndefined();
+    expect(config.schemaVersion).toBe(1);
+    expect(resolveJobsConfig(config.runtime)).toEqual({
+      enabled: true,
+      maxJobsPerBot: 20,
+      minIntervalMinutes: 5,
+      defaultTimezone: "Asia/Shanghai",
+      catchUpMinutes: 15,
+      maxConcurrentRuns: 2,
+    });
+  });
+
+  it("接受部分 runtime.jobs 并补齐默认值", () => {
+    const config = parsePiImConfig({
+      ...validConfig,
+      runtime: { maxConcurrentTurns: 8, jobs: { maxJobsPerBot: 3, catchUpMinutes: 0 } },
+    });
+
+    expect(resolveJobsConfig(config.runtime)).toEqual({
+      enabled: true,
+      maxJobsPerBot: 3,
+      minIntervalMinutes: 5,
+      defaultTimezone: "Asia/Shanghai",
+      catchUpMinutes: 0,
+      maxConcurrentRuns: 2,
+    });
+  });
+
+  it("拒绝 runtime.jobs 中的未知字段", () => {
+    expect(() =>
+      parsePiImConfig({
+        ...validConfig,
+        runtime: { maxConcurrentTurns: 8, jobs: { unknown: true } },
+      }),
+    ).toThrow("PiImConfig 校验失败");
   });
 
   it("拒绝不合法的 Bot", () => {

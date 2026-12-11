@@ -1,6 +1,19 @@
 import type { SQLOutputValue } from "node:sqlite";
 import { StateError } from "./errors.js";
-import { type InboundEventRecord, isTurnState, type SessionBinding, type Turn } from "./types.js";
+import {
+  type InboundEventRecord,
+  isTurnState,
+  JOB_KINDS,
+  JOB_RUN_STATES,
+  JOB_STATUSES,
+  type JobKind,
+  type JobRunState,
+  type JobStatus,
+  type ScheduledJob,
+  type ScheduledJobRun,
+  type SessionBinding,
+  type Turn,
+} from "./types.js";
 
 export type Row = Record<string, SQLOutputValue>;
 
@@ -81,4 +94,98 @@ export function toTurn(row: Row): Turn {
     ...(error === undefined ? {} : { error }),
     ...(payloadJson === undefined ? {} : { payloadJson }),
   };
+}
+
+export function toScheduledJob(row: Row): ScheduledJob {
+  const kind = readString(row, "kind");
+  if (!(JOB_KINDS as readonly string[]).includes(kind)) {
+    throw new StateError(`未知的任务类型：${kind}`);
+  }
+
+  const status = readString(row, "status");
+  if (!(JOB_STATUSES as readonly string[]).includes(status)) {
+    throw new StateError(`未知的任务状态：${status}`);
+  }
+
+  const threadId = readOptionalString(row, "thread_id");
+  const prompt = readOptionalString(row, "prompt");
+  const command = readOptionalString(row, "command");
+  const model = readOptionalString(row, "model");
+  const catchUpMinutes = readOptionalNumber(row, "catch_up_minutes");
+  const nextRunAt = readOptionalString(row, "next_run_at");
+  const lastRunAt = readOptionalString(row, "last_run_at");
+
+  return {
+    id: readString(row, "id"),
+    botId: readString(row, "bot_id"),
+    channel: readString(row, "channel"),
+    tenantOrDomain: readString(row, "tenant_or_domain"),
+    chatId: readString(row, "chat_id"),
+    ...(threadId === undefined ? {} : { threadId }),
+    creatorId: readString(row, "creator_id"),
+    creatorName: readString(row, "creator_name"),
+    title: readString(row, "title"),
+    kind: kind as JobKind,
+    ...(prompt === undefined ? {} : { prompt }),
+    ...(command === undefined ? {} : { command }),
+    ...(model === undefined ? {} : { model }),
+    expression: readString(row, "expression"),
+    timezone: readString(row, "timezone"),
+    ...(catchUpMinutes === undefined ? {} : { catchUpMinutes }),
+    status: status as JobStatus,
+    failureCount: readNumber(row, "failure_count"),
+    ...(nextRunAt === undefined ? {} : { nextRunAt }),
+    ...(lastRunAt === undefined ? {} : { lastRunAt }),
+    createdAt: readString(row, "created_at"),
+    updatedAt: readString(row, "updated_at"),
+  };
+}
+
+export function toScheduledJobRun(row: Row): ScheduledJobRun {
+  const state = readString(row, "state");
+  if (!(JOB_RUN_STATES as readonly string[]).includes(state)) {
+    throw new StateError(`未知的运行状态：${state}`);
+  }
+
+  const sessionFile = readOptionalString(row, "session_file");
+  const messageId = readOptionalString(row, "message_id");
+  const error = readOptionalString(row, "error");
+  const startedAt = readOptionalString(row, "started_at");
+  const finishedAt = readOptionalString(row, "finished_at");
+
+  return {
+    id: readString(row, "id"),
+    jobId: readString(row, "job_id"),
+    occurrenceAt: readString(row, "occurrence_at"),
+    state: state as JobRunState,
+    ...(sessionFile === undefined ? {} : { sessionFile }),
+    ...(messageId === undefined ? {} : { messageId }),
+    ...(error === undefined ? {} : { error }),
+    ...(startedAt === undefined ? {} : { startedAt }),
+    ...(finishedAt === undefined ? {} : { finishedAt }),
+  };
+}
+
+export function readNumber(row: Row, column: string): number {
+  const value = row[column];
+
+  if (typeof value !== "number") {
+    throw new StateError(`列 ${column} 不是数字`);
+  }
+
+  return value;
+}
+
+export function readOptionalNumber(row: Row, column: string): number | undefined {
+  const value = row[column];
+
+  if (value === null || value === undefined) {
+    return undefined;
+  }
+
+  if (typeof value !== "number") {
+    throw new StateError(`列 ${column} 不是数字`);
+  }
+
+  return value;
 }

@@ -81,6 +81,17 @@ export async function runDoctor(paths: PiImPaths): Promise<DoctorReport> {
         store.close();
       }
     }),
+    await runCheck("jobs", async () => {
+      const store = StateStore.open({ path: join(paths.dataDir, "state.db") });
+
+      try {
+        const counts = store.scheduledJobs.counts();
+
+        return `活动 ${counts.active}，暂停 ${counts.paused}，已完成 ${counts.done}，执行中 ${counts.running}`;
+      } finally {
+        store.close();
+      }
+    }),
     await runCheck("pi-runtime", async () => {
       const runtime = await PiRuntime.create({
         agentDir: paths.agentDir,

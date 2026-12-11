@@ -11,6 +11,7 @@ import {
   SessionManager,
   SettingsManager,
   type Skill,
+  type ToolDefinition,
 } from "@earendil-works/pi-coding-agent";
 import type { Bot, ModelRef } from "../domain/bot.js";
 import type { PersonaPreset } from "../domain/persona.js";
@@ -24,6 +25,8 @@ export interface PiRuntimeOptions {
   agentDir: string;
   /** 会话目录，由启动层传入 pi-im 的数据目录。 */
   sessionDir: string;
+  /** 内建技能目录，发布产物中的 `dist/skills`。不存在时跳过。 */
+  builtinSkillPaths?: string[];
 }
 
 export interface OpenSessionOptions {
@@ -35,6 +38,14 @@ export interface OpenSessionOptions {
   sessionFile?: string;
   /** 工作区目录，默认使用 Bot 配置中的工作区。 */
   cwd?: string;
+  /** 会话文件目录的覆盖值，任务会话按任务分目录。 */
+  sessionDir?: string;
+  /** 明确指定的模型，优先于 Bot 默认模型；不可用时抛出。 */
+  model?: ModelRef;
+  /** 任务会话把 `ctx.ui` 交互一律按取消结算。 */
+  cancelUi?: boolean;
+  /** 本次会话额外注册的工具，任务会话传空数组。 */
+  customTools?: ToolDefinition[];
   thinkingLevel?: ThinkingLevel;
   /** 交互请求的默认有效期，未提供时句柄使用十分钟。 */
   interactionTimeoutMs?: number;
@@ -48,11 +59,18 @@ export class PiRuntime {
   readonly agentDir: string;
   readonly sessionDir: string;
   readonly modelRuntime: ModelRuntime;
+  readonly builtinSkillPaths: readonly string[];
 
-  private constructor(agentDir: string, sessionDir: string, modelRuntime: ModelRuntime) {
+  private constructor(
+    agentDir: string,
+    sessionDir: string,
+    modelRuntime: ModelRuntime,
+    builtinSkillPaths: readonly string[],
+  ) {
     this.agentDir = agentDir;
     this.sessionDir = sessionDir;
     this.modelRuntime = modelRuntime;
+    this.builtinSkillPaths = builtinSkillPaths;
   }
 
   static async create(options: PiRuntimeOptions): Promise<PiRuntime> {
@@ -63,7 +81,7 @@ export class PiRuntime {
       modelsPath: join(agentDir, "models.json"),
     });
 
-    return new PiRuntime(agentDir, sessionDir, modelRuntime);
+    return new PiRuntime(agentDir, sessionDir, modelRuntime, options.builtinSkillPaths ?? []);
   }
 
   hasModel(provider: string, id: string): boolean {
@@ -87,17 +105,18 @@ export class PiRuntime {
       targetKey,
       persona,
       settingsManager,
+      builtinSkillPaths: this.builtinSkillPaths,
     });
+    const activeSessionDir = resolve(options.sessionDir ?? this.sessionDir);
     const sessionManager =
       options.sessionFile === undefined
-        ? SessionManager.create(workspace, this.sessionDir)
-        : SessionManager.open(resolve(options.sessionFile), this.sessionDir, workspace);
-    // Bot.model 只作为新会话的默认值。恢复已有会话时把模型留给 Pi
-    // 从会话记录中恢复，避免覆盖会话内切换过的模型。
-    const model =
-      options.sessionFile === undefined && bot.model !== undefined
-        ? this.requireModel(bot.model)
-        : undefined;
+        ? SessionManager.create(workspace, activeSessionDir)
+        : SessionManager.open(resolve(options.sessionFile), activeSessionDir, workspace);
+    // 明确指定的模型优先；未指定时把 Bot.model 作为新会话的默认值。
+    // 恢复已有会话时把模型留给 Pi 从会话记录中恢复。
+    const requestedModel =
+      options.model ?? (options.sessionFile === undefined ? bot.model : undefined);
+    const model = requestedModel === undefined ? undefined : this.requireModel(requestedModel);
 
     const sessionOptions: CreateAgentSessionOptions = {
       cwd: workspace,
@@ -107,6 +126,7 @@ export class PiRuntime {
       resourceLoader,
       sessionManager,
       ...(model === undefined ? {} : { model }),
+      ...(options.customTools === undefined ? {} : { customTools: options.customTools }),
       ...(options.thinkingLevel === undefined ? {} : { thinkingLevel: options.thinkingLevel }),
       ...(persona.tools === undefined ? {} : { tools: persona.tools }),
     };
@@ -118,6 +138,7 @@ export class PiRuntime {
       botId: bot.id,
       targetKey,
       personaId: persona.id,
+      ...(options.cancelUi === undefined ? {} : { cancelUi: options.cancelUi }),
       ...(modelFallbackMessage === undefined ? {} : { modelFallbackMessage }),
       ...(options.interactionTimeoutMs === undefined
         ? {}
@@ -149,6 +170,7 @@ interface ResourceLoaderInput {
   targetKey: string;
   persona: PersonaPreset;
   settingsManager: SettingsManager;
+  builtinSkillPaths: readonly string[];
 }
 
 /**
@@ -166,6 +188,9 @@ async function createResourceLoader(input: ResourceLoaderInput): Promise<Default
       { name: "tool_search", factory: createToolSearchExtension(), replaceable: true },
       { name: "mcp", factory: createMcpExtension(), replaceable: true },
     ],
+    ...(input.builtinSkillPaths.length === 0
+      ? {}
+      : { additionalSkillPaths: [...input.builtinSkillPaths] }),
     skillsOverride: (base) => filterPersonaSkills(input.persona.skills, base),
     appendSystemPromptOverride: (base) => [
       ...base,

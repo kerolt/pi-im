@@ -1,7 +1,9 @@
 import type { ResolvedCredentials } from "../config/credentials.js";
 import type { PiImPaths } from "../config/paths.js";
 import type { PiImConfig } from "../config/schema.js";
+import { type ResolvedJobsConfig, resolveJobsConfig } from "../config/schema.js";
 import type { CardBlock } from "../contracts/blocks.js";
+import type { ChannelAdapter } from "../contracts/channel.js";
 import type { InteractionAnswer, InteractionAnswerOutcome } from "../contracts/interaction.js";
 import { type InboundMessage, parseInboundMessage } from "../contracts/message.js";
 import { deliveryTargetKey } from "../contracts/target.js";
@@ -9,6 +11,8 @@ import { ControlError } from "../control/errors.js";
 import { resolveDeliveryTarget } from "../control/target.js";
 import type { Bot, ModelRef } from "../domain/bot.js";
 import type { PersonaPreset } from "../domain/persona.js";
+import { JobRunner } from "../jobs/runner.js";
+import { ScheduleService } from "../jobs/service.js";
 import type { RuntimeEvent } from "../runtime/events.js";
 import type { PiRuntime } from "../runtime/runtime.js";
 import type { SessionHandle } from "../runtime/session-handle.js";
@@ -29,6 +33,7 @@ import type { GatewayEvent, GatewayEventListener, TurnTerminalState } from "./ev
 import { type InboundAcceptance, InboundService } from "./inbound.js";
 import { buildPromptInput } from "./input.js";
 import { InteractionCoordinator } from "./interactions.js";
+import { createJobTool } from "./job-tool.js";
 import { SessionRouter } from "./router.js";
 import { TurnScheduler } from "./scheduler.js";
 import {
@@ -47,6 +52,11 @@ export interface GatewayOptions {
   credentials: ResolvedCredentials;
   /** 配置文件与数据目录路径，供聊天内切换人格时写回配置。 */
   paths: PiImPaths;
+  /** 定时任务的渠道适配器查找，缺省时任务无法投递。 */
+  jobAdapterFor?: (botId: string) => ChannelAdapter | undefined;
+  /** 定时任务配置，缺省时按 `runtime.jobs` 展开默认值。 */
+  jobs?: ResolvedJobsConfig;
+  now?: () => Date;
   startedAt?: string;
 }
 
@@ -65,6 +75,8 @@ export class Gateway {
   readonly scheduler: TurnScheduler;
   readonly inbound: InboundService;
   readonly paths: PiImPaths;
+  readonly schedule: ScheduleService;
+  readonly jobRunner: JobRunner;
   readonly #runtime: PiRuntime;
   readonly #bots = new Map<string, Bot>();
   readonly #personas: Map<string, PersonaPreset>;
@@ -74,6 +86,7 @@ export class Gateway {
   readonly #immediate = new Set<Promise<void>>();
   readonly #abortRequests = new Set<string>();
   readonly #startedAt: string;
+  readonly #jobsEnabled: boolean;
   #started = false;
   #scheduling = false;
 
@@ -85,11 +98,33 @@ export class Gateway {
     this.paths = options.paths;
     this.#runtime = options.runtime;
     this.state = options.state;
+    const jobsConfig = options.jobs ?? resolveJobsConfig(options.config.runtime);
+    this.#jobsEnabled = jobsConfig.enabled;
+    const now = options.now ?? (() => new Date());
+    this.schedule = new ScheduleService({
+      state: options.state,
+      config: jobsConfig,
+      bots: () => this.#bots,
+      now,
+    });
     this.router = new SessionRouter({
       runtime: options.runtime,
       state: options.state,
       personas: () => this.#personas,
+      customTools: (targetKey) =>
+        this.#jobsEnabled ? [createJobTool(this.schedule, targetKey)] : [],
     });
+    this.jobRunner = new JobRunner({
+      state: options.state,
+      config: jobsConfig,
+      runtime: options.runtime,
+      bots: () => this.#bots,
+      personas: () => this.#personas,
+      defaultWorkspace: options.paths.defaultWorkspace,
+      adapterFor: options.jobAdapterFor ?? (() => undefined),
+      now,
+    });
+    this.schedule.setExecutor({ runNow: (jobId) => this.jobRunner.runNow(jobId) });
     this.scheduler = new TurnScheduler({
       state: options.state,
       maxConcurrentTurns: options.config.runtime.maxConcurrentTurns,
@@ -99,6 +134,7 @@ export class Gateway {
     this.#commands = {
       state: options.state,
       router: this.router,
+      schedule: this.schedule,
       config: options.config,
       startedAt: this.#startedAt,
       beginAbortRequest: (turnId) => {
@@ -187,6 +223,10 @@ export class Gateway {
     }
 
     this.#scheduling = true;
+    // 先恢复定时任务，再唤醒聊天队列。
+    if (this.#jobsEnabled) {
+      this.jobRunner.start();
+    }
     this.scheduler.wake();
   }
 
@@ -197,7 +237,9 @@ export class Gateway {
   async pause(): Promise<void> {
     this.#started = false;
     this.#scheduling = false;
-    // 先取消等待中的交互，否则扩展侧会挂住正在执行的回合。
+    // 先停止定时任务调度并等待正在执行的轮次结束。
+    await this.jobRunner.stop();
+    // 再取消等待中的交互，否则扩展侧会挂住正在执行的回合。
     this.#interactions.cancelAll("网关停止");
 
     try {
@@ -405,6 +447,7 @@ export class Gateway {
   async drain(): Promise<void> {
     await this.#drainImmediate();
     await this.scheduler.drain();
+    await this.jobRunner.drain();
     await this.#drainImmediate();
   }
 

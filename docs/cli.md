@@ -55,7 +55,7 @@ Pi 扩展的 `ctx.ui.select`、`ctx.ui.confirm` 与 `ctx.ui.input` 会转成聊�
 
 ## 聊天控制命令
 
-飞书聊天中提供 `/help`、`/status`、`/new`、`/stop`、`/steer`、`/compact`、`/preset`（别名 `/persona`）、`/model`、`/workspace` 与 `/history`。命令由网关分发，不调用模型。
+飞书聊天中提供 `/help`、`/status`、`/new`、`/stop`、`/steer`、`/compact`、`/preset`（别名 `/persona`）、`/model`、`/workspace`、`/job` 与 `/history`。命令由网关分发，不调用模型。
 
 - 访问策略同普通消息：群聊命令必须由渠道确认的 @机器人 或直接回复触发（`InboundTrigger.via`）；命令白名单在分发时校验，未授权与未知命令会得到提示。满足触发条件后，命令由网关执行，不进入模型。命令别名与规范名都可以写进白名单。
 - `/help`、`/status`、`/new`、`/compact`、`/preset`、`/model`、`/history` 作为普通回合排队，排在已有任务边界；`/new` 在忙碌或队列非空时拒绝。
@@ -132,6 +132,24 @@ Bot 配置包含渠道、凭据引用、默认 PersonaPreset、模型、工作�
 校验顺序：Bot 不存在 404、Bot 停用 409；会话文件必须是绝对路径、存在的普通可读文件，且首行是 `type` 为 `session` 的 JSON 记录，否则 400 并附路径；目标已有不同会话文件 409；会话文件已被其他聊天绑定 409。目标已有相同文件的绑定时视为幂等成功，不新增记录。`tenantOrDomain` 缺省时按 botId、chatId 与可选 threadId 从现有绑定推导，找不到或多个取值时 400，要求显式传入。
 
 绑定写入前读取 Bot 当前默认人格，把 `personaId`、系统提示快照与完整人格定义写入绑定记录，规则与新建会话一致；已有会话的绑定保持不变。写入与状态库操作在同一事务内完成，失败不留半成品。绑定或解绑成功后，运行中的进程会释放该目标键已缓存的会话句柄（不删除其他目标的缓存），该聊天的下一条消息按新绑定重新打开会话；解绑后绑定不存在返回 404。同一个会话文件不能同时被两个聊天绑定，避免两个聊天同时推进同一个会话。
+
+## 定时任务
+
+| 命令 | 作用 |
+|---|---|
+| `pi-im job list [--bot <id>]` | 列出定时任务 |
+| `pi-im job show <id>` | 查看任务定义与调度位置 |
+| `pi-im job add` | 创建任务，需要 `--bot`、`--chat`、`--title`、`--expression`，内容用 `--prompt-file` 或 `--command` 提供 |
+| `pi-im job update <id>` | 修改标题、内容、模型、日程、时区或补跑窗口 |
+| `pi-im job remove <id>` | 删除任务与运行记录 |
+| `pi-im job pause <id>` | 暂停任务 |
+| `pi-im job resume <id>` | 恢复任务并按当前时间重算下次执行 |
+| `pi-im job run <id>` | 立即执行一次，不改变下次执行时间 |
+| `pi-im job history <id>` | 查看最近运行记录与任务会话文件 |
+
+`add` 与 `update` 的 `--expression` 接受五段 cron 或带时区标记的 ISO 时间点；`--timezone` 省略时使用 `runtime.jobs.defaultTimezone`。`--thread` 指定话题，`--tenant` 省略时按已有会话绑定推导。命令通过控制服务执行，控制服务未运行时直接报错。
+
+任务运行不创建聊天回合与会话绑定：`agent` 任务在 `<dataDir>/sessions/jobs/<jobId>/` 下打开临时会话，`command` 任务用 `/bin/sh -c` 执行并以标准输出作为结果。结果整条发送到任务记录中的聊天与线程；发送结果未知时运行记录写为 `unknown` 并停止自动重发。执行失败向目标聊天发送包含任务标题与错误的提示，连续失败五次自动暂停。
 
 ## 管理命令的输入与生效时机
 

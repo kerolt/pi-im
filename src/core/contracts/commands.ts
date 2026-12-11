@@ -17,6 +17,12 @@ const COMMAND_LIST = [
     description: "查看或切换默认模型",
   },
   { name: "/workspace", usage: "[路径|default]", adminOnly: true, description: "查看或切换工作区" },
+  {
+    name: "/job",
+    usage: "<list|pause|resume|remove> [id]",
+    adminOnly: true,
+    description: "管理当前聊天的定时任务",
+  },
   { name: "/history", usage: "[1-30]", description: "查看会话最近消息" },
 ] as const;
 

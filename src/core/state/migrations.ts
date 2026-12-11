@@ -161,6 +161,67 @@ export const MIGRATIONS: readonly Migration[] = [
       `,
     ],
   },
+  {
+    version: 7,
+    name: "scheduled_jobs",
+    statements: [
+      `
+        CREATE TABLE scheduled_jobs (
+          id TEXT PRIMARY KEY,
+          bot_id TEXT NOT NULL,
+          channel TEXT NOT NULL,
+          tenant_or_domain TEXT NOT NULL,
+          chat_id TEXT NOT NULL,
+          thread_id TEXT,
+          creator_id TEXT NOT NULL,
+          creator_name TEXT NOT NULL,
+          title TEXT NOT NULL,
+          kind TEXT NOT NULL CHECK (kind IN ('agent', 'command')),
+          prompt TEXT,
+          command TEXT,
+          model TEXT,
+          expression TEXT NOT NULL,
+          timezone TEXT NOT NULL,
+          catch_up_minutes INTEGER,
+          status TEXT NOT NULL CHECK (status IN ('active', 'paused', 'done')),
+          failure_count INTEGER NOT NULL DEFAULT 0,
+          next_run_at TEXT,
+          last_run_at TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        ) STRICT
+      `,
+      `
+        CREATE INDEX scheduled_jobs_due
+          ON scheduled_jobs (status, next_run_at)
+      `,
+      `
+        CREATE INDEX scheduled_jobs_bot
+          ON scheduled_jobs (bot_id, status)
+      `,
+      `
+        CREATE TABLE scheduled_job_runs (
+          id TEXT PRIMARY KEY,
+          job_id TEXT NOT NULL,
+          occurrence_at TEXT NOT NULL,
+          state TEXT NOT NULL CHECK (
+            state IN ('missed', 'skipped', 'running', 'succeeded', 'failed', 'unknown', 'cancelled')
+          ),
+          session_file TEXT,
+          message_id TEXT,
+          error TEXT,
+          started_at TEXT,
+          finished_at TEXT,
+          UNIQUE (job_id, occurrence_at),
+          FOREIGN KEY (job_id) REFERENCES scheduled_jobs (id) ON DELETE CASCADE
+        ) STRICT
+      `,
+      `
+        CREATE INDEX scheduled_job_runs_job
+          ON scheduled_job_runs (job_id, occurrence_at)
+      `,
+    ],
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = MIGRATIONS.reduce(

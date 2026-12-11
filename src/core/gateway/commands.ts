@@ -13,6 +13,9 @@ import type { InboundMessage } from "../contracts/message.js";
 import { deliveryTargetKey } from "../contracts/target.js";
 import type { Bot, ModelRef } from "../domain/bot.js";
 import type { PersonaPreset } from "../domain/persona.js";
+import { JobError } from "../jobs/schedule.js";
+import type { ScheduleService } from "../jobs/service.js";
+import { targetKeyOf } from "../jobs/service.js";
 import type { StateStore } from "../state/store.js";
 import { commandCard, errorCard, successCard, warningCard } from "./cards.js";
 import { formatContextUsage } from "./context-window.js";
@@ -30,6 +33,7 @@ const IMMEDIATE_COMMANDS: readonly CommandName[] = ["/stop", "/steer", "/workspa
 export interface CommandServices {
   state: StateStore;
   router: SessionRouter;
+  schedule: ScheduleService;
   config: PiImConfig;
   startedAt: string;
   beginAbortRequest: (turnId: string) => void;
@@ -139,6 +143,8 @@ export async function executeCommand(
       return workspaceCard(services, bot, message, targetKey);
     case "/history":
       return historyCard(services, bot, message, targetKey);
+    case "/job":
+      return jobCard(services, bot, message, targetKey);
     default:
       throw new GatewayError(`未知命令：${rawName}`);
   }
@@ -794,6 +800,114 @@ async function historyCard(
     sections: [{ markdown: lines.join("\n") }],
     footer: HISTORY_USAGE,
   });
+}
+
+/** 管理员管理当前聊天的定时任务，不进入模型。 */
+async function jobCard(
+  services: CommandServices,
+  bot: Bot,
+  message: InboundMessage,
+  targetKey: string,
+): Promise<CardBlock> {
+  if (!bot.access.admins.includes(message.sender.id)) {
+    return warningCard({
+      title: "定时任务",
+      sections: [{ markdown: "只有 Bot 管理员可以管理定时任务。" }],
+    });
+  }
+
+  const [action = "list", id] = commandArgs(message)
+    .split(/\s+/)
+    .filter((part) => part !== "");
+
+  if (action === "list") {
+    const jobs = services.schedule.listForTarget(targetKey);
+
+    if (jobs.length === 0) {
+      return commandCard({
+        title: "定时任务",
+        sections: [{ markdown: "当前聊天没有定时任务。" }],
+      });
+    }
+
+    return commandCard({
+      title: "定时任务",
+      entries: {
+        rows: jobs.map((job) => ({
+          label: job.title,
+          value: `${job.id}  ${job.status}  ${job.expression}（${job.timezone}）  失败 ${job.failureCount} 次`,
+        })),
+      },
+      footer: "用法：/job list|pause|resume|remove [id]",
+    });
+  }
+
+  if (id === undefined) {
+    return warningCard({
+      title: "定时任务",
+      sections: [{ markdown: "用法：/job list|pause|resume|remove [id]" }],
+    });
+  }
+
+  const job = services.schedule.find(id);
+
+  if (job === undefined) {
+    return warningCard({
+      title: "定时任务",
+      sections: [{ markdown: `定时任务不存在：${id}` }],
+    });
+  }
+
+  if (targetKeyOf(job) !== targetKey) {
+    return warningCard({
+      title: "定时任务",
+      sections: [{ markdown: `定时任务不属于当前聊天：${id}` }],
+    });
+  }
+
+  try {
+    switch (action) {
+      case "pause": {
+        const paused = services.schedule.pause(job.id);
+
+        return successCard({
+          title: "定时任务",
+          sections: [{ markdown: `已暂停 ${paused.title}（${paused.id}）。` }],
+        });
+      }
+      case "resume": {
+        const resumed = services.schedule.resume(job.id);
+
+        return successCard({
+          title: "定时任务",
+          sections: [
+            {
+              markdown: `已恢复 ${resumed.title}（${resumed.id}），下次执行 ${resumed.nextRunAt ?? "无"}。`,
+            },
+          ],
+        });
+      }
+      case "remove": {
+        services.schedule.remove(job.id);
+
+        return successCard({
+          title: "定时任务",
+          sections: [{ markdown: `已删除 ${job.title}（${job.id}）。` }],
+        });
+      }
+      default:
+        return warningCard({
+          title: "定时任务",
+          sections: [{ markdown: "用法：/job list|pause|resume|remove [id]" }],
+        });
+    }
+  } catch (error) {
+    if (error instanceof JobError) {
+      return warningCard({ title: "定时任务", sections: [{ markdown: error.message }] });
+    }
+
+    throw error;
+  }
 }
 
 function roleLabel(role: "user" | "assistant" | "tool"): string {

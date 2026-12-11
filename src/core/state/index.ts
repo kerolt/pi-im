@@ -3,6 +3,7 @@ export * from "./delivery-receipts.js";
 export * from "./errors.js";
 export * from "./inbound-events.js";
 export * from "./migrations.js";
+export * from "./scheduled-jobs.js";
 export * from "./session-bindings.js";
 export * from "./store.js";
 export * from "./turns.js";

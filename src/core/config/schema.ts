@@ -9,11 +9,58 @@ export const CONFIG_SCHEMA_VERSION = 1;
 export const RuntimeConfigSchema = Type.Object(
   {
     maxConcurrentTurns: Type.Integer({ minimum: 1, maximum: 64 }),
+    /** 定时任务。字段均可省略，缺省时使用 `resolveJobsConfig()` 的默认值。 */
+    jobs: Type.Optional(
+      Type.Object(
+        {
+          enabled: Type.Optional(Type.Boolean()),
+          maxJobsPerBot: Type.Optional(Type.Integer({ minimum: 1, maximum: 512 })),
+          minIntervalMinutes: Type.Optional(Type.Integer({ minimum: 1, maximum: 10080 })),
+          defaultTimezone: Type.Optional(Type.String({ minLength: 1, maxLength: 128 })),
+          catchUpMinutes: Type.Optional(Type.Integer({ minimum: 0, maximum: 10080 })),
+          maxConcurrentRuns: Type.Optional(Type.Integer({ minimum: 1, maximum: 64 })),
+        },
+        { additionalProperties: false },
+      ),
+    ),
   },
   { additionalProperties: false },
 );
 
 export type RuntimeConfig = Static<typeof RuntimeConfigSchema>;
+
+/** 定时任务配置的生效值，字段全部必填。 */
+export interface ResolvedJobsConfig {
+  enabled: boolean;
+  maxJobsPerBot: number;
+  minIntervalMinutes: number;
+  defaultTimezone: string;
+  catchUpMinutes: number;
+  maxConcurrentRuns: number;
+}
+
+const JOBS_DEFAULTS: ResolvedJobsConfig = {
+  enabled: true,
+  maxJobsPerBot: 20,
+  minIntervalMinutes: 5,
+  defaultTimezone: "Asia/Shanghai",
+  catchUpMinutes: 15,
+  maxConcurrentRuns: 2,
+};
+
+/** 把可选的 `runtime.jobs` 展开为完整配置。 */
+export function resolveJobsConfig(runtime: RuntimeConfig): ResolvedJobsConfig {
+  const jobs = runtime.jobs;
+
+  return {
+    enabled: jobs?.enabled ?? JOBS_DEFAULTS.enabled,
+    maxJobsPerBot: jobs?.maxJobsPerBot ?? JOBS_DEFAULTS.maxJobsPerBot,
+    minIntervalMinutes: jobs?.minIntervalMinutes ?? JOBS_DEFAULTS.minIntervalMinutes,
+    defaultTimezone: jobs?.defaultTimezone ?? JOBS_DEFAULTS.defaultTimezone,
+    catchUpMinutes: jobs?.catchUpMinutes ?? JOBS_DEFAULTS.catchUpMinutes,
+    maxConcurrentRuns: jobs?.maxConcurrentRuns ?? JOBS_DEFAULTS.maxConcurrentRuns,
+  };
+}
 
 /**
  * `dataDir/config.json` 的内容。

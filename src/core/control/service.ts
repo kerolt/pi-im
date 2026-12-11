@@ -9,9 +9,18 @@ import type { Bot } from "../domain/bot.js";
 import type { PersonaPreset } from "../domain/persona.js";
 import type { Gateway } from "../gateway/gateway.js";
 import type { SessionBindingSummary } from "../gateway/session-binding.js";
+import { JobError } from "../jobs/schedule.js";
 import type { StateStore } from "../state/store.js";
-import { TURN_STATES, type TurnResolutionAction, type TurnState } from "../state/types.js";
+import {
+  type JobCounts,
+  type ScheduledJob,
+  type ScheduledJobRun,
+  TURN_STATES,
+  type TurnResolutionAction,
+  type TurnState,
+} from "../state/types.js";
 import { ControlError } from "./errors.js";
+import { type CreateJobBody, parseModel, toJobPatch, type UpdateJobBody } from "./jobs.js";
 import {
   assertAttachmentsReadable,
   buildSendMessage,
@@ -114,7 +123,116 @@ export class ControlService {
       queue: counts,
       database: this.#state.info(),
       sessions: { bindings: this.#state.bindings.list().length },
+      jobs: this.#state.scheduledJobs.counts(),
     };
+  }
+
+  /** 定时任务列表。CLI 由本机用户执行，不再区分发送者。 */
+  listJobs(): ScheduledJob[] {
+    return this.#gateway.schedule.list();
+  }
+
+  getJob(id: string): ScheduledJob {
+    return this.#requireJob(id);
+  }
+
+  listJobRuns(id: string): ScheduledJobRun[] {
+    this.#requireJob(id);
+
+    return this.#gateway.schedule.runs(id);
+  }
+
+  createJob(body: CreateJobBody): ScheduledJob {
+    const target = resolveDeliveryTarget({
+      bots: this.#config.bots,
+      bindings: this.#state.bindings.list(),
+      request: body,
+    });
+
+    return this.#jobCall(() =>
+      this.#gateway.schedule.create({
+        botId: target.botId,
+        tenantOrDomain: target.tenantOrDomain,
+        chatId: target.chatId,
+        ...(target.threadId === undefined ? {} : { threadId: target.threadId }),
+        creatorId: "cli",
+        creatorName: "CLI",
+        title: body.title,
+        kind: body.kind,
+        ...(body.prompt === undefined ? {} : { prompt: body.prompt }),
+        ...(body.command === undefined ? {} : { command: body.command }),
+        ...(body.model === undefined ? {} : { model: parseModel(body.model) }),
+        expression: body.expression,
+        ...(body.timezone === undefined ? {} : { timezone: body.timezone }),
+        ...(body.catchUpMinutes === undefined ? {} : { catchUpMinutes: body.catchUpMinutes }),
+      }),
+    );
+  }
+
+  updateJob(id: string, body: UpdateJobBody): ScheduledJob {
+    this.#requireJob(id);
+
+    return this.#jobCall(() => this.#gateway.schedule.update(id, toJobPatch(body)));
+  }
+
+  removeJob(id: string): { id: string } {
+    this.#requireJob(id);
+    this.#jobCall(() => this.#gateway.schedule.remove(id));
+
+    return { id };
+  }
+
+  pauseJob(id: string): ScheduledJob {
+    this.#requireJob(id);
+
+    return this.#jobCall(() => this.#gateway.schedule.pause(id));
+  }
+
+  resumeJob(id: string): ScheduledJob {
+    this.#requireJob(id);
+
+    return this.#jobCall(() => this.#gateway.schedule.resume(id));
+  }
+
+  async runJob(id: string): Promise<ScheduledJobRun> {
+    this.#requireJob(id);
+
+    try {
+      return await this.#gateway.schedule.runNow(id);
+    } catch (error) {
+      if (error instanceof JobError) {
+        throw new ControlError(400, error.message);
+      }
+
+      throw error;
+    }
+  }
+
+  jobCounts(): JobCounts {
+    return this.#state.scheduledJobs.counts();
+  }
+
+  #requireJob(id: string): ScheduledJob {
+    const job = this.#gateway.schedule.find(id);
+
+    if (job === undefined) {
+      throw new ControlError(404, `定时任务不存在：${id}`);
+    }
+
+    return job;
+  }
+
+  /** 任务校验失败按请求错误返回，其他错误向上抛出。 */
+  #jobCall<T>(work: () => T): T {
+    try {
+      return work();
+    } catch (error) {
+      if (error instanceof JobError) {
+        throw new ControlError(400, error.message);
+      }
+
+      throw error;
+    }
   }
 
   listBots(): BotSummary[] {

@@ -1,3 +1,4 @@
+import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { InboundMessage } from "../contracts/message.js";
 import { deliveryTargetKey } from "../contracts/target.js";
 import type { Bot } from "../domain/bot.js";
@@ -13,6 +14,8 @@ export interface SessionRouterOptions {
   state: StateStore;
   /** 解析回调：每次新建会话都读取最新的人格集合。 */
   personas: () => ReadonlyMap<string, PersonaPreset>;
+  /** 聊天会话的额外工具，按目标键创建。任务会话不注册这些工具。 */
+  customTools?: (targetKey: string) => ToolDefinition[];
 }
 
 /**
@@ -23,6 +26,7 @@ export class SessionRouter {
   readonly #runtime: PiRuntime;
   readonly #state: StateStore;
   readonly #personas: () => ReadonlyMap<string, PersonaPreset>;
+  readonly #customTools: ((targetKey: string) => ToolDefinition[]) | undefined;
   readonly #pending = new Map<string, Promise<SessionHandle>>();
   readonly #handles = new Map<string, SessionHandle>();
 
@@ -30,6 +34,7 @@ export class SessionRouter {
     this.#runtime = options.runtime;
     this.#state = options.state;
     this.#personas = options.personas;
+    this.#customTools = options.customTools;
   }
 
   /** 已打开的会话，供状态查询与测试使用。 */
@@ -117,6 +122,7 @@ export class SessionRouter {
       persona,
       ...(binding === undefined ? {} : { sessionFile: binding.sessionFile }),
       cwd: this.#state.workspaces.findByTargetKey(targetKey)?.workspace ?? bot.workspace,
+      ...(this.#customTools === undefined ? {} : { customTools: this.#customTools(targetKey) }),
     });
 
     if (binding === undefined) {

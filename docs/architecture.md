@@ -195,7 +195,7 @@ botId + channel + tenantOrDomain + chatId + threadId
 | Pi 会话 | `<dataDir>/sessions/` |
 | 控制接口 | `<dataDir>/control.sock` |
 
-SQLite 保存会话绑定、入站事件、任务队列、交互请求、投递回执和人格快照。Bot 配置以 JSON 文件为权威来源，数据库通过 botId 引用。
+SQLite 保存会话绑定、入站事件、任务队列、交互请求、投递回执、人格快照与定时任务定义和运行记录。Bot 配置以 JSON 文件为权威来源，数据库通过 botId 引用。
 
 凭据不写入数据库、普通配置或日志。CLI 默认只显示凭据配置状态。
 
@@ -206,6 +206,7 @@ SQLite 保存会话绑定、入站事件、任务队列、交互请求、投递�
 - 会话遇到 `unknown` 任务后暂停，等待用户选择重试、丢弃或新建会话。
 - 已接受的入站消息使用平台事件 ID 去重。
 - 投递结果不确定时停止自动重发。
+- 定时任务重启时把遗留的执行中记录标为 `unknown`，并按 `next_run_at` 继续调度。
 - systemd 负责进程退出后的重启。
 
 ## 安全边界

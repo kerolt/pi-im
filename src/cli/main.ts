@@ -563,7 +563,233 @@ function createProgram(io: CliIo, setExitCode: (code: number) => void): Command 
       },
     );
 
+  const job = program.command("job").description("定时任务管理");
+
+  job
+    .command("list")
+    .description("列出定时任务")
+    .option("--bot <id>", "只看某个 Bot")
+    .option("--json", "JSON 输出")
+    .action(async (options: CommonOptions & { bot?: string }) => {
+      const { jobListCommand } = await import("./commands/job.js");
+
+      await jobListCommand({
+        socketPath: currentSocketPath(program, options),
+        ...(options.bot === undefined ? {} : { bot: options.bot }),
+        json: options.json ?? false,
+        io,
+      });
+    });
+
+  job
+    .command("show")
+    .argument("<id>", "任务 ID")
+    .description("查看定时任务")
+    .option("--json", "JSON 输出")
+    .action(async (id: string, options: CommonOptions) => {
+      const { jobShowCommand } = await import("./commands/job.js");
+
+      await jobShowCommand({
+        id,
+        socketPath: currentSocketPath(program, options),
+        json: options.json ?? false,
+        io,
+      });
+    });
+
+  job
+    .command("add")
+    .description("创建定时任务")
+    .requiredOption("--bot <id>", "Bot ID")
+    .requiredOption("--chat <chatId>", "聊天 ID")
+    .requiredOption("--title <title>", "任务标题")
+    .requiredOption("--expression <expr>", "五段 cron 或一次性 ISO 时间点")
+    .option("--thread <threadId>", "话题 ID")
+    .option("--tenant <tenantOrDomain>", "租户或域名")
+    .option("--kind <kind>", "agent 或 command")
+    .option("--prompt <text>", "agent 任务的 prompt")
+    .option("--prompt-file <path>", "从文件读取 prompt")
+    .option("--command <command>", "command 任务的 shell 命令")
+    .option("--model <provider/id>", "任务模型")
+    .option("--timezone <tz>", "IANA 时区")
+    .option("--catch-up <minutes>", "补跑窗口，单位分钟")
+    .option("--json", "JSON 输出")
+    .action(
+      async (
+        options: CommonOptions & {
+          bot: string;
+          chat: string;
+          title: string;
+          expression: string;
+          thread?: string;
+          tenant?: string;
+          kind?: string;
+          prompt?: string;
+          promptFile?: string;
+          command?: string;
+          model?: string;
+          timezone?: string;
+          catchUp?: string;
+        },
+      ) => {
+        const { jobAddCommand } = await import("./commands/job.js");
+        const kind = parseKind(options.kind);
+        const catchUp = parseNumber(options.catchUp, "--catch-up");
+
+        await jobAddCommand({
+          socketPath: currentSocketPath(program, options),
+          bot: options.bot,
+          chat: options.chat,
+          title: options.title,
+          expression: options.expression,
+          ...(options.thread === undefined ? {} : { thread: options.thread }),
+          ...(options.tenant === undefined ? {} : { tenant: options.tenant }),
+          ...(kind === undefined ? {} : { kind }),
+          ...(options.prompt === undefined ? {} : { prompt: options.prompt }),
+          ...(options.promptFile === undefined ? {} : { promptFile: options.promptFile }),
+          ...(options.command === undefined ? {} : { command: options.command }),
+          ...(options.model === undefined ? {} : { model: options.model }),
+          ...(options.timezone === undefined ? {} : { timezone: options.timezone }),
+          ...(catchUp === undefined ? {} : { catchUp }),
+          json: options.json ?? false,
+          io,
+        });
+      },
+    );
+
+  job
+    .command("update")
+    .argument("<id>", "任务 ID")
+    .description("修改定时任务")
+    .option("--title <title>", "任务标题")
+    .option("--prompt <text>", "agent 任务的 prompt")
+    .option("--prompt-file <path>", "从文件读取 prompt")
+    .option("--command <command>", "command 任务的 shell 命令")
+    .option("--model <provider/id>", "任务模型")
+    .option("--expression <expr>", "五段 cron 或一次性 ISO 时间点")
+    .option("--timezone <tz>", "IANA 时区")
+    .option("--catch-up <minutes>", "补跑窗口，单位分钟")
+    .option("--json", "JSON 输出")
+    .action(
+      async (
+        id: string,
+        options: CommonOptions & {
+          title?: string;
+          prompt?: string;
+          promptFile?: string;
+          command?: string;
+          model?: string;
+          expression?: string;
+          timezone?: string;
+          catchUp?: string;
+        },
+      ) => {
+        const { jobUpdateCommand } = await import("./commands/job.js");
+        const catchUp = parseNumber(options.catchUp, "--catch-up");
+
+        await jobUpdateCommand({
+          id,
+          socketPath: currentSocketPath(program, options),
+          ...(options.title === undefined ? {} : { title: options.title }),
+          ...(options.prompt === undefined ? {} : { prompt: options.prompt }),
+          ...(options.promptFile === undefined ? {} : { promptFile: options.promptFile }),
+          ...(options.command === undefined ? {} : { command: options.command }),
+          ...(options.model === undefined ? {} : { model: options.model }),
+          ...(options.expression === undefined ? {} : { expression: options.expression }),
+          ...(options.timezone === undefined ? {} : { timezone: options.timezone }),
+          ...(catchUp === undefined ? {} : { catchUp }),
+          json: options.json ?? false,
+          io,
+        });
+      },
+    );
+
+  for (const spec of [
+    { name: "remove", description: "删除定时任务" },
+    { name: "pause", description: "暂停定时任务" },
+    { name: "resume", description: "恢复定时任务" },
+    { name: "run", description: "立即执行一次" },
+  ] as const) {
+    job
+      .command(spec.name)
+      .argument("<id>", "任务 ID")
+      .description(spec.description)
+      .option("--json", "JSON 输出")
+      .action(async (id: string, options: CommonOptions) => {
+        const commands = await import("./commands/job.js");
+        const action = jobActionOf(spec.name);
+
+        await action(commands, {
+          id,
+          socketPath: currentSocketPath(program, options),
+          json: options.json ?? false,
+          io,
+        });
+      });
+  }
+
+  job
+    .command("history")
+    .argument("<id>", "任务 ID")
+    .description("查看运行记录")
+    .option("--json", "JSON 输出")
+    .action(async (id: string, options: CommonOptions) => {
+      const { jobHistoryCommand } = await import("./commands/job.js");
+
+      await jobHistoryCommand({
+        id,
+        socketPath: currentSocketPath(program, options),
+        json: options.json ?? false,
+        io,
+      });
+    });
+
   return program;
+}
+
+/** 任务动作命令按名称映射到实现，保持动作与说明一一对应。 */
+function jobActionOf(
+  name: "remove" | "pause" | "resume" | "run",
+): (
+  commands: typeof import("./commands/job.js"),
+  options: { id: string; socketPath: string; json: boolean; io: CliIo },
+) => Promise<void> {
+  switch (name) {
+    case "remove":
+      return (commands, options) => commands.jobRemoveCommand(options);
+    case "pause":
+      return (commands, options) => commands.jobPauseCommand(options);
+    case "resume":
+      return (commands, options) => commands.jobResumeCommand(options);
+    case "run":
+      return (commands, options) => commands.jobRunCommand(options);
+  }
+}
+
+function parseKind(value: string | undefined): "agent" | "command" | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+
+  if (value !== "agent" && value !== "command") {
+    throw new Error(`--kind 只能是 agent 或 command：${value}`);
+  }
+
+  return value;
+}
+
+function parseNumber(value: string | undefined, name: string): number | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+
+  const parsed = Number(value);
+
+  if (!Number.isInteger(parsed) || parsed < 0) {
+    throw new Error(`${name} 必须是非负整数：${value}`);
+  }
+
+  return parsed;
 }
 
 /** 解析本次调用的共享目录与数据目录，命令行选项优先于环境变量。 */

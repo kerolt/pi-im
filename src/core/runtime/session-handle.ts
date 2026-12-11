@@ -39,6 +39,8 @@ export interface SessionHandleOptions {
   botId: string;
   targetKey: string;
   personaId: string;
+  /** 任务会话：`ctx.ui` 交互直接按取消结算。 */
+  cancelUi?: boolean;
   modelFallbackMessage?: string;
   /** 交互请求的默认有效期，未提供时十分钟。 */
   interactionTimeoutMs?: number;
@@ -69,6 +71,7 @@ export class SessionHandle {
   readonly #listeners = new Set<RuntimeEventListener>();
   readonly #pending = new Map<string, PendingInteraction>();
   readonly #interactionTimeoutMs: number;
+  readonly #cancelUi: boolean;
   #sessionSubscription: (() => void) | undefined;
   #submitInFlight = false;
   #disposed = false;
@@ -80,6 +83,7 @@ export class SessionHandle {
     this.personaId = options.personaId;
     this.modelFallbackMessage = options.modelFallbackMessage;
     this.#interactionTimeoutMs = options.interactionTimeoutMs ?? DEFAULT_INTERACTION_TIMEOUT_MS;
+    this.#cancelUi = options.cancelUi ?? false;
     this.uiContext = createImUiContext({
       select: (title, choices, opts) => this.#select(title, choices, opts),
       confirm: (title, message, opts) => this.#confirm(title, message, opts),
@@ -358,6 +362,11 @@ export class SessionHandle {
     toValue: (response: InteractionResponse) => T,
   ): Promise<T> {
     this.#assertActive();
+
+    // 任务会话不能等待用户回答，直接按取消结算。
+    if (this.#cancelUi) {
+      return Promise.resolve(toValue({ kind: "cancelled", reason: "任务会话不处理交互请求" }));
+    }
 
     const requestId = randomUUID();
     const timeoutMs = opts?.timeout ?? this.#interactionTimeoutMs;

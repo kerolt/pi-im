@@ -114,4 +114,47 @@ describe("全球资源与系统提示", () => {
     expect(tools).not.toContain("bash");
     expect(tools).not.toContain("edit");
   });
+
+  it("加载内建技能目录，并按人格声明的名称过滤", async () => {
+    const builtinRoot = join(env.root, "builtin");
+    const skillsDir = join(builtinRoot, "skills");
+
+    await writeSkill(builtinRoot, "pi-im-jobs", "定时任务技能。");
+    await writeSkill(builtinRoot, "other", "其他技能。");
+
+    const withBuiltin = await PiRuntime.create({
+      agentDir: env.agentDir,
+      sessionDir: env.sessionDir,
+      builtinSkillPaths: [skillsDir],
+    });
+
+    handle = await withBuiltin.openSession({
+      bot: botFor(env.workspace),
+      targetKey,
+      persona: { ...persona, skills: ["pi-im-jobs"] },
+    });
+
+    const skills = handle.session.resourceLoader.getSkills().skills.map((skill) => skill.name);
+
+    expect(skills).toEqual(["pi-im-jobs"]);
+  });
+
+  it("任务会话按目录覆盖保存会话文件，并在交互请求处直接取消", async () => {
+    const handleForJob = await runtime.openSession({
+      bot: botFor(env.workspace),
+      targetKey: "job\u0001demo",
+      persona,
+      cwd: env.workspace,
+      sessionDir: join(env.sessionDir, "jobs", "demo"),
+      cancelUi: true,
+      customTools: [],
+    });
+
+    expect(handleForJob.sessionFile).toContain(join("sessions", "jobs", "demo"));
+    await expect(handleForJob.uiContext.confirm("确认", "继续吗？")).resolves.toBe(false);
+    await expect(handleForJob.uiContext.select("选择", ["甲", "乙"])).resolves.toBeUndefined();
+    await expect(handleForJob.uiContext.input("输入")).resolves.toBeUndefined();
+
+    handleForJob.dispose();
+  });
 });

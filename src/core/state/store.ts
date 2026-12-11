@@ -5,6 +5,7 @@ import { StateError } from "./errors.js";
 import { InboundEventRepository } from "./inbound-events.js";
 import { InteractionRepository } from "./interactions.js";
 import { currentSchemaVersion } from "./migrations.js";
+import { ScheduledJobRepository, ScheduledJobRunRepository } from "./scheduled-jobs.js";
 import { SessionBindingRepository } from "./session-bindings.js";
 import { TurnRepository } from "./turns.js";
 import type { RecoveryReport, StateDatabaseInfo } from "./types.js";
@@ -27,6 +28,8 @@ export class StateStore {
   readonly deliveryReceipts: DeliveryReceiptRepository;
   readonly interactions: InteractionRepository;
   readonly workspaces: WorkspaceRepository;
+  readonly scheduledJobs: ScheduledJobRepository;
+  readonly scheduledJobRuns: ScheduledJobRunRepository;
   readonly #db: DatabaseSync;
 
   private constructor(db: DatabaseSync) {
@@ -37,6 +40,8 @@ export class StateStore {
     this.deliveryReceipts = new DeliveryReceiptRepository(db);
     this.interactions = new InteractionRepository(db);
     this.workspaces = new WorkspaceRepository(db);
+    this.scheduledJobs = new ScheduledJobRepository(db);
+    this.scheduledJobRuns = new ScheduledJobRunRepository(db);
   }
 
   /** 打开状态库并执行版本化迁移。 */

@@ -148,7 +148,7 @@ describe("CLI 只读命令", () => {
 
     expect(code).toBe(0);
     expect(report.ok).toBe(true);
-    expect(report.checks).toHaveLength(7);
+    expect(report.checks).toHaveLength(8);
 
     const runtimeCheck = report.checks.find((check) => check.name === "pi-runtime");
     expect(runtimeCheck?.ok).toBe(true);

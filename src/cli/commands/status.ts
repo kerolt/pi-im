@@ -34,4 +34,7 @@ export async function statusCommand(options: ControlCommandOptions): Promise<voi
     `数据库：schema v${status.database.schemaVersion}，journal ${status.database.journalMode}`,
   );
   io.stdout(`会话绑定：${status.sessions.bindings}`);
+  io.stdout(
+    `定时任务：活动 ${status.jobs.active}，暂停 ${status.jobs.paused}，已完成 ${status.jobs.done}，执行中 ${status.jobs.running}`,
+  );
 }

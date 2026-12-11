@@ -170,6 +170,130 @@ export interface RecoveryReport {
   cancelledInteractions: number;
 }
 
+/** 定时任务的执行方式。 */
+export const JOB_KINDS = ["agent", "command"] as const;
+
+export type JobKind = (typeof JOB_KINDS)[number];
+
+/** 定时任务的生命周期状态。`done` 只用于一次性任务。 */
+export const JOB_STATUSES = ["active", "paused", "done"] as const;
+
+export type JobStatus = (typeof JOB_STATUSES)[number];
+
+/**
+ * 一次到期的执行记录状态。`missed` 表示迟到超出补跑窗口，
+ * `skipped` 表示同一任务已有运行中的轮次，`unknown` 表示结果无法确认。
+ */
+export const JOB_RUN_STATES = [
+  "missed",
+  "skipped",
+  "running",
+  "succeeded",
+  "failed",
+  "unknown",
+  "cancelled",
+] as const;
+
+export type JobRunState = (typeof JOB_RUN_STATES)[number];
+
+/** 运行记录离开 `running` 时允许写入的状态。 */
+export type JobRunFinalState = Exclude<JobRunState, "running">;
+
+/** 状态库中的定时任务定义与调度位置。 */
+export interface ScheduledJob {
+  id: string;
+  botId: string;
+  channel: string;
+  tenantOrDomain: string;
+  chatId: string;
+  threadId?: string;
+  creatorId: string;
+  creatorName: string;
+  title: string;
+  kind: JobKind;
+  prompt?: string;
+  command?: string;
+  /** `provider/id` 形式，省略时按 Bot 与 Pi 默认模型解析。 */
+  model?: string;
+  expression: string;
+  timezone: string;
+  catchUpMinutes?: number;
+  status: JobStatus;
+  failureCount: number;
+  nextRunAt?: string;
+  lastRunAt?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ScheduledJobInput {
+  id: string;
+  botId: string;
+  channel: string;
+  tenantOrDomain: string;
+  chatId: string;
+  threadId?: string;
+  creatorId: string;
+  creatorName: string;
+  title: string;
+  kind: JobKind;
+  prompt?: string;
+  command?: string;
+  model?: string;
+  expression: string;
+  timezone: string;
+  catchUpMinutes?: number;
+  status?: JobStatus;
+  nextRunAt?: string;
+}
+
+/** 修改任务时允许写入的字段，省略表示保持原值。 */
+export interface ScheduledJobPatch {
+  title?: string;
+  prompt?: string;
+  command?: string;
+  model?: string | null;
+  expression?: string;
+  timezone?: string;
+  catchUpMinutes?: number | null;
+  status?: JobStatus;
+  nextRunAt?: string | null;
+  failureCount?: number;
+}
+
+/** 一次到期的定时任务执行记录。 */
+export interface ScheduledJobRun {
+  id: string;
+  jobId: string;
+  occurrenceAt: string;
+  state: JobRunState;
+  sessionFile?: string;
+  messageId?: string;
+  error?: string;
+  startedAt?: string;
+  finishedAt?: string;
+}
+
+export interface ScheduledJobRunInput {
+  id: string;
+  jobId: string;
+  occurrenceAt: string;
+  state: JobRunState;
+  sessionFile?: string;
+  messageId?: string;
+  error?: string;
+  startedAt?: string;
+  finishedAt?: string;
+}
+
+/** 定时任务汇总，供状态输出与诊断使用。 */
+export interface JobCounts {
+  active: number;
+  paused: number;
+  done: number;
+  running: number;
+}
+
 /** 每个目标键最早的排队任务，调度器据此遍历可领取会话。 */
 export interface QueuedTarget {
   targetKey: string;

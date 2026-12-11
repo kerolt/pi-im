@@ -1,4 +1,6 @@
+import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { ChannelManager } from "../core/channel/manager.js";
 import { loadCredentials } from "../core/config/credentials.js";
 import { type PiImPaths, resolvePiImPaths } from "../core/config/paths.js";
@@ -73,12 +75,21 @@ export async function startAgentRuntime(options: AgentRuntimeOptions = {}): Prom
     const runtime = await PiRuntime.create({
       agentDir: paths.agentDir,
       sessionDir: join(paths.dataDir, "sessions"),
+      builtinSkillPaths: builtinSkillPaths(),
     });
 
     state = StateStore.open({ path: join(paths.dataDir, "state.db") });
     const startedAt = new Date().toISOString();
 
-    gateway = new Gateway({ config, state, runtime, personas, credentials, paths });
+    gateway = new Gateway({
+      config,
+      state,
+      runtime,
+      personas,
+      credentials,
+      paths,
+      jobAdapterFor: (botId) => channelManager?.adapterFor(botId),
+    });
     // 先允许持久接收（恢复 running → unknown），暂不调度。
     gateway.start({ schedule: false });
 
@@ -164,6 +175,13 @@ export async function startAgentRuntime(options: AgentRuntimeOptions = {}): Prom
       );
     },
   };
+}
+
+/** 内建技能目录：发布产物中的 `dist/skills`。源码直接运行时不存在时跳过。 */
+function builtinSkillPaths(): string[] {
+  const directory = fileURLToPath(new URL("../skills", import.meta.url));
+
+  return existsSync(directory) ? [directory] : [];
 }
 
 function resolvePaths(agentDir: string | undefined, dataDir: string | undefined): PiImPaths {

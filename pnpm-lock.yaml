@@ -175,6 +175,9 @@ importers:
       commander:
         specifier: ^15.1.0
         version: 15.1.0
+      croner:
+        specifier: 11.1.0
+        version: 11.1.0
       file-type:
         specifier: ^22.3.0
         version: 22.3.0
@@ -714,6 +717,10 @@ packages:
   commander@15.1.0:
     resolution: {integrity: sha512-cgnQ88TRrWcC7pVq46RzJVRMktu3W2RcbnoidnfBsl1bmDCBwJS/udcIZpKoCrbAYYaCqsz1yZCVIgbIaU3ddQ==}
     engines: {node: '>=22.12.0'}
+
+  croner@11.1.0:
+    resolution: {integrity: sha512-M22AqGQpnUb35pzV2lu0VNH4M0DzUrcqzkI71K8u6OtbVmkIWH4Jkb+2jwqi1kAooaNezm5AbErJizspj6k4qw==}
+    engines: {node: '>=18.0'}
 
   cross-spawn@7.0.6:
     resolution: {integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==}
@@ -2004,6 +2011,8 @@ snapshots:
       delayed-stream: 1.0.0
 
   commander@15.1.0: {}
+
+  croner@11.1.0: {}
 
   cross-spawn@7.0.6:
     dependencies:

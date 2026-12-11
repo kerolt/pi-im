@@ -6,7 +6,13 @@ import { fileURLToPath } from "node:url";
 const projectRoot = fileURLToPath(new URL("../", import.meta.url));
 
 /** 发布产物必须包含的文件。 */
-const REQUIRED = ["package.json", "README.md", "LICENSE", "dist/cli/index.js"];
+const REQUIRED = [
+  "package.json",
+  "README.md",
+  "LICENSE",
+  "dist/cli/index.js",
+  "dist/skills/pi-im-jobs/SKILL.md",
+];
 
 /** 允许出现在产物里的路径前缀。files 字段回退时，源码与测试会混进来。 */
 const ALLOWED_PREFIXES = ["dist/"];
