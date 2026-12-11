@@ -218,6 +218,15 @@ Frontmatter 保存 `id`、`name` 和可选的 `description`，正文是人格系
 | GET | `/v1/sessions` | 列出会话绑定 |
 | GET | `/v1/turns/unknown` | 列出结果未知的任务 |
 | POST | `/v1/turns/unknown/:id/resolve` | 请求体为 `retry` 或 `discard` |
+| GET | `/v1/jobs` | 列出定时任务，可按 `botId` 过滤 |
+| GET | `/v1/jobs/:id` | 查看任务定义与调度位置 |
+| GET | `/v1/jobs/:id/runs` | 查看任务的运行记录 |
+| POST | `/v1/jobs` | 创建任务 |
+| POST | `/v1/jobs/:id` | 修改任务 |
+| POST | `/v1/jobs/:id/pause` | 暂停任务 |
+| POST | `/v1/jobs/:id/resume` | 恢复任务 |
+| POST | `/v1/jobs/:id/run` | 立即执行一次 |
+| POST | `/v1/jobs/:id/remove` | 删除任务与运行记录 |
 | POST | `/v1/reload` | 重读配置、凭据与人格，合入新 Bot、新人格与配置改动 |
 
 CLI 使用 Commander.js，包内提供 `pi-im` 命令：
@@ -230,6 +239,7 @@ CLI 使用 Commander.js，包内提供 `pi-im` 命令：
 - `pi-im persona list | show <id>`。
 - `pi-im session list | show <id>`。
 - `pi-im session bind | unbind`：把聊天绑定到已有 Pi 会话文件或解除绑定，通过控制服务执行；绑定后人格按 Bot 当前默认人格写入快照，同一会话文件不能被两个聊天共用。
+- `pi-im job list | show | add | update | remove | pause | resume | run | history`：管理定时任务，`add` 需要 `--bot`、`--chat`、`--title`、`--expression`，内容用 `--prompt-file` 或 `--command` 提供，`--delivery` 选择 `markdown` 或 `card`，省略时为 `markdown`。
 - `pi-im start | stop | restart`：操作已安装的 systemd 用户服务。
 - `pi-im logs [--lines <n>]`：读取 journald 中当前单元的最近记录。
 - `pi-im send --bot <id> --chat <chatId> [--thread] [--tenant] [--text|--text-file] [--image] [--file]`：通过运行中的服务主动发送消息，支持文本、图片与文件附件。
@@ -255,6 +265,7 @@ CLI 使用 Commander.js，包内提供 `pi-im` 命令：
 | `/preset [id]` | 查看默认人格；带 id 时切换（别名 `/persona`，仅管理员） |
 | `/model [provider/id\|default]` | 查看当前会话模型、默认模型与可用模型；切换或清除默认模型（仅管理员） |
 | `/workspace [路径\|default]` | 查看当前工作区；切换或恢复 Bot 默认工作区（仅管理员） |
+| `/job list\|pause\|resume\|remove` | 查看或管理当前聊天的定时任务（仅管理员） |
 | `/history [1-30]` | 查看当前会话最近消息，默认 10 条 |
 
 命令与普通消息一样遵守 Bot 的访问策略：群聊命令必须由渠道确认的 @机器人 或直接回复触发，`InboundTrigger.via` 记录该来源；命令标签本身不算 @。满足条件后，命令由网关直接执行，不进入模型。命令白名单在分发时校验，未授权与未知命令会得到可见提示，且都不会触发模型。未识别的斜杠文本由网关拦截，不会交给 Pi 扩展当终端命令执行。
@@ -270,6 +281,16 @@ CLI 使用 Commander.js，包内提供 `pi-im` 命令：
 `/history` 显示当前会话最近 10 条消息，`/history <n>` 显示最近 n 条（1 到 30 的整数，越界或非整数只提示用法）。每条包含角色（用户、助手、工具）与本地时间 `HH:MM`；内容超过 200 字时截断并标注“已截断”，工具结果只显示工具名，不输出参数与结果；思考等级、模型变更等非消息记录不会出现，分支按当前分支读取。没有已绑定会话时提示发送消息会自动创建，命令不创建会话，也不调用模型。会话文件损坏等读取失败会让回合失败并输出原因。
 
 命令回复按渠道能力渲染。飞书把结果渲染为信息卡片：标题按结果类型配色（信息、成功、警告、错误），字段两项并排、长值占满整行，命令清单用两列对齐（左列命令与参数、右列说明），其余列表与说明放在正文段落，底部附用法提示。渠道声明的 `cards` 能力为假或 Bot 配置 `cards: false` 时，同一份内容由 `cardToText` 展平为 Markdown 文本，继续走原有的流式或整段发送；命令回合不会为卡片创建流式卡片。交互提问同样遵循这个开关：单选与确认用按钮卡片，正文不重复列出选项；多选与文本输入只有说明，由用户回复文字；关闭卡片后退为纯文本提问。
+
+### 定时任务
+
+任务定义存在状态库：迁移 7 建立 `scheduled_jobs` 与 `scheduled_job_runs`，迁移 8 增加 `delivery` 字段。任务不进入聊天回合，也不写会话绑定；每次到期由 `JobRunner` 在 `<dataDir>/sessions/jobs/<jobId>/` 下打开一个临时会话，`agent` 任务执行自包含的 prompt，`command` 任务用 `/bin/sh -c` 执行并取标准输出。结果只保留最后一次工具调用之后的助手文本，通过渠道适配器整条发出。
+
+调度按 `next_run_at` 的最小值设定时器，单次上限六小时，系统时间跳变与长时间休眠都能自愈；任务增删改后立即重算定时器。迟到不超过补跑窗口（默认 15 分钟）时补跑一次，超出窗口记 `missed`；同一任务同时只允许一次运行，跨任务并发受 `maxConcurrentRuns` 限制。执行失败向目标聊天发提示，连续失败五次自动暂停。
+
+`delivery` 取 `markdown` 或 `card`。`markdown` 发一条 Markdown 消息；`card` 发一张飞书 card 2.0 卡片，首个 Markdown 标题行做卡片标题，正文支持标题与列表，按每段 8000 字符拆成多个元素。渠道不具备卡片能力时本次运行按失败结算。
+
+创建与修改在聊天内通过 `job` 工具完成，权限以 Bot 管理员为准；`/job` 命令由网关直接执行，模型不可用时仍可停用任务。
 
 ### 交互请求
 
