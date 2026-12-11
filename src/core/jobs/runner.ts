@@ -486,6 +486,11 @@ export class JobRunner {
         text += event.delta;
       }
 
+      // 工具调用之前的文字是过程叙述，只保留最后一次工具调用之后的助手文本。
+      if (event.type === "tool_start") {
+        text = "";
+      }
+
       if (event.type === "error") {
         runtimeError = event.message;
       }

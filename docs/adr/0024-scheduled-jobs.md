@@ -30,7 +30,7 @@ pi-im 目前只有入站消息驱动的回合。周期性的推送任务需要�
 
 ### 执行不占用聊天会话
 
-任务运行时不写 `session_bindings`，不写 `turns`，不进入聊天的回合队列，也不需要 `/new` 或解绑。执行器在每次到期时打开一个临时 `AgentSession`：`SessionManager` 在 `<dataDir>/sessions/jobs/<jobId>/` 下新建会话文件，`submit()` 之后订阅事件累计助手文本，`settled` 后关闭并释放。
+任务运行时不写 `session_bindings`，不写 `turns`，不进入聊天的回合队列，也不需要 `/new` 或解绑。执行器在每次到期时打开一个临时 `AgentSession`：`SessionManager` 在 `<dataDir>/sessions/jobs/<jobId>/` 下新建会话文件，`submit()` 之后订阅事件累计助手文本，遇到工具调用时丢掉之前的文字，只保留最后一次工具调用之后的文本作为结果，`settled` 后关闭并释放。
 
 临时会话使用 pi-im 的默认工作区（`PI_IM_WORKSPACE`，未设置时为 `$HOME/.pi/im`），不读取 Bot 的 `workspace` 字段。系统提示沿用运行时的 Bot 默认人格，全局技能与 MCP 配置照常加载。
 
@@ -42,7 +42,7 @@ pi-im 目前只有入站消息驱动的回合。周期性的推送任务需要�
 
 | 类型 | 执行方式 | 输出 |
 |---|---|---|
-| `agent` | 把 `prompt` 交给临时会话执行 | 助手最终文本 |
+| `agent` | 把 `prompt` 交给临时会话执行 | 最后一次工具调用之后的助手文本 |
 | `command` | 用 shell 执行 `command` | 标准输出，模型调用为零 |
 
 `command` 类型覆盖脚本已经产出成品文本的场景（例如 `go-daily`），避免多一次改写、多一次失败点。退出码非零判为失败，错误里附标准错误的前若干行。
