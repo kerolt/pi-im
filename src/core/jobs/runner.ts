@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import type { ResolvedJobsConfig } from "../config/schema.js";
@@ -427,6 +428,9 @@ export class JobRunner {
     }
 
     try {
+      // 默认工作区可能尚未创建，命令任务先保证目录存在。
+      await mkdir(this.#defaultWorkspace, { recursive: true, mode: 0o700 });
+
       const { stdout } = await execFileAsync("/bin/sh", ["-c", job.command], {
         cwd: this.#defaultWorkspace,
         encoding: "utf8",

@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readFile, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { DeliveryReceipt } from "../../src/core/contracts/index.js";
@@ -422,6 +422,18 @@ describe("投递目标", () => {
     });
     expect(env.state.bindings.list()).toEqual([]);
     expect(env.state.turns.listByTarget(`job\u0001${job.id}`)).toEqual([]);
+  });
+
+  it("默认工作区不存在时先创建目录再执行命令", async () => {
+    const job = createJob();
+
+    await rm(env.workspace, { recursive: true, force: true });
+
+    const run = await env.service.runNow(job.id);
+
+    expect(run.state).toBe("succeeded");
+    const info = await stat(env.workspace);
+    expect(info.isDirectory()).toBe(true);
   });
 
   it("任务结果只出现在目标聊天，不创建聊天回合与绑定", async () => {
