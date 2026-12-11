@@ -355,7 +355,7 @@ git push origin v0.1.0
 
 `.github/workflows/publish.yml` 在 tag 上重跑同一组验收，再校验 tag 与版本一致、该版本尚未出现在 npm registry，然后用 `npm publish` 发布，成功后创建附 `tgz` 与 `SHA256SUMS` 的 GitHub Release。版本不一致或版本已存在时流水线直接失败。
 
-发布认证使用 npm Trusted Publishing：工作流申请 GitHub OIDC 令牌，npm 用它换取短期发布凭证，provenance 自动生成，仓库不需要保存任何发布 token。首次发布前在 npmjs.com 的包设置里添加 GitHub Actions 类型信任发布者：组织或用户 `kerolt`、仓库 `pi-im`、工作流文件名 `publish.yml`，并勾选允许 `npm publish`（新建配置默认只允许 `npm stage publish`）。新建的信任关系需要在两天内完成一次成功发布，否则会过期并需要重建。OIDC 发布要求 npm CLI 11.5.1 及以上，流水线会先用 `scripts/check-npm-version.mjs` 校验；`package.json` 的 `repository.url` 必须与 GitHub 仓库一致。
+发布认证使用 npm Trusted Publishing：工作流申请 GitHub OIDC 令牌，npm 用它换取短期发布凭证，provenance 自动生成，仓库不需要保存任何发布 token。首次发布前在 npmjs.com 的包设置里添加 GitHub Actions 类型信任发布者：组织或用户 `kerolt`、仓库 `pi-im`、工作流文件名 `publish.yml`，并勾选允许 `npm publish`（新建配置默认只允许 `npm stage publish`）。新建的信任关系需要在两天内完成一次成功发布，否则会过期并需要重建。OIDC 发布要求 npm CLI 11.5.1 及以上，流水线会先用 `scripts/check-npm-version.js` 校验；`package.json` 的 `repository.url` 必须与 GitHub 仓库一致。
 
 ## 文档
 

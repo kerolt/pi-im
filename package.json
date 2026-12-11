@@ -28,13 +28,13 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.json && node scripts/copy-skills.mjs",
+    "build": "tsc -p tsconfig.json && node scripts/copy-skills.js",
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
     "test": "vitest run",
     "test:watch": "vitest",
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
-    "check:pack": "node scripts/check-pack.mjs",
+    "check:pack": "node scripts/check-pack.js",
     "format": "biome format --write ."
   },
   "dependencies": {
