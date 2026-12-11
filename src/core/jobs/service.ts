@@ -74,6 +74,7 @@ export class ScheduleService {
   readonly #bots: () => ReadonlyMap<string, Bot>;
   readonly #now: () => Date;
   #executor: JobExecutor | undefined;
+  #changeHook: (() => void) | undefined;
 
   constructor(options: ScheduleServiceOptions) {
     this.#state = options.state;
@@ -84,6 +85,11 @@ export class ScheduleService {
 
   setExecutor(executor: JobExecutor): void {
     this.#executor = executor;
+  }
+
+  /** 任务发生变化后通知调度器重算定时器，新建的任务不必等到下一次唤醒。 */
+  setChangeHook(hook: () => void): void {
+    this.#changeHook = hook;
   }
 
   get config(): ResolvedJobsConfig {
@@ -141,7 +147,7 @@ export class ScheduleService {
       throw new JobError(`时间表达式没有未来的触发时间：${expression}`);
     }
 
-    return this.#state.scheduledJobs.insert({
+    const job = this.#state.scheduledJobs.insert({
       id: randomUUID(),
       botId: bot.id,
       channel: bot.channel,
@@ -161,6 +167,10 @@ export class ScheduleService {
       ...(input.delivery === undefined ? {} : { delivery: input.delivery }),
       nextRunAt: nextRunAt.toISOString(),
     });
+
+    this.#changed();
+
+    return job;
   }
 
   update(id: string, input: UpdateJobInput): ScheduledJob {
@@ -209,7 +219,10 @@ export class ScheduleService {
       patch.nextRunAt = job.status === "active" ? nextRunAt.toISOString() : null;
     }
 
-    return this.#state.scheduledJobs.update(id, patch);
+    const updated = this.#state.scheduledJobs.update(id, patch);
+    this.#changed();
+
+    return updated;
   }
 
   pause(id: string): ScheduledJob {
@@ -223,7 +236,10 @@ export class ScheduleService {
       throw new JobError(`已完成的任务不能暂停：${job.id}`);
     }
 
-    return this.#state.scheduledJobs.update(id, { status: "paused", nextRunAt: null });
+    const paused = this.#state.scheduledJobs.update(id, { status: "paused", nextRunAt: null });
+    this.#changed();
+
+    return paused;
   }
 
   resume(id: string): ScheduledJob {
@@ -250,11 +266,14 @@ export class ScheduleService {
       throw new JobError(`时间表达式没有未来的触发时间：${job.expression}`);
     }
 
-    return this.#state.scheduledJobs.update(id, {
+    const resumed = this.#state.scheduledJobs.update(id, {
       status: "active",
       nextRunAt: nextRunAt.toISOString(),
       failureCount: 0,
     });
+    this.#changed();
+
+    return resumed;
   }
 
   remove(id: string): void {
@@ -265,6 +284,7 @@ export class ScheduleService {
     }
 
     this.#state.scheduledJobs.delete(id);
+    this.#changed();
   }
 
   async runNow(id: string): Promise<ScheduledJobRun> {
@@ -371,6 +391,10 @@ export class ScheduleService {
     }
 
     return value;
+  }
+
+  #changed(): void {
+    this.#changeHook?.();
   }
 }
 

@@ -125,6 +125,7 @@ export class Gateway {
       now,
     });
     this.schedule.setExecutor({ runNow: (jobId) => this.jobRunner.runNow(jobId) });
+    this.schedule.setChangeHook(() => this.jobRunner.wake());
     this.scheduler = new TurnScheduler({
       state: options.state,
       maxConcurrentTurns: options.config.runtime.maxConcurrentTurns,

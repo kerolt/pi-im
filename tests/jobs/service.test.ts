@@ -147,6 +147,28 @@ describe("定时任务修改与停用", () => {
 
     expect(() => env.service.resume(job.id)).toThrow("已完成的任务不能恢复");
   });
+
+  it("任务的增删改都通知调度器重算定时器", () => {
+    let changes = 0;
+    env.service.setChangeHook(() => {
+      changes += 1;
+    });
+
+    const job = createCommandJob();
+    expect(changes).toBe(1);
+
+    env.service.update(job.id, { title: "新的日报" });
+    expect(changes).toBe(2);
+
+    env.service.pause(job.id);
+    expect(changes).toBe(3);
+
+    env.service.resume(job.id);
+    expect(changes).toBe(4);
+
+    env.service.remove(job.id);
+    expect(changes).toBe(5);
+  });
 });
 
 describe("聊天内权限", () => {
