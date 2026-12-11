@@ -5,6 +5,7 @@ import {
   readPackageVersion,
   type UpgradeReport,
   upgradeCommand,
+  upgradeResultLines,
 } from "../../src/cli/commands/upgrade.js";
 import type { CliIo } from "../../src/cli/io.js";
 import { resolvePiImPaths } from "../../src/core/config/paths.js";
@@ -42,6 +43,39 @@ function captureIo(): { io: CliIo; stdout: string[]; stderr: string[] } {
     stderr,
   };
 }
+
+describe("升级结果输出", () => {
+  it("用旧版本到新版本的形式报告，并带重启结果", () => {
+    const report: UpgradeReport = {
+      previousVersion: "0.4.0",
+      command: "npm install --global @kerolt/pi-im@latest",
+      dryRun: false,
+      serviceInstalled: true,
+      willRestart: true,
+      newVersion: "0.5.0",
+      restarted: true,
+    };
+
+    expect(upgradeResultLines(report)).toEqual(["版本已更新：v0.4.0 -> v0.5.0", "已重启用户服务"]);
+  });
+
+  it("未安装服务时说明跳过重启", () => {
+    const report: UpgradeReport = {
+      previousVersion: "0.4.0",
+      command: "npm install --global @kerolt/pi-im@latest",
+      dryRun: false,
+      serviceInstalled: false,
+      willRestart: false,
+      newVersion: "0.5.0",
+      restarted: false,
+    };
+
+    expect(upgradeResultLines(report)).toEqual([
+      "版本已更新：v0.4.0 -> v0.5.0",
+      "未安装用户服务，跳过重启",
+    ]);
+  });
+});
 
 describe("pi-im upgrade --dry-run", () => {
   it("非 JSON 输出升级命令与重启计划", async () => {

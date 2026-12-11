@@ -81,7 +81,6 @@ export async function upgradeCommand(options: UpgradeOptions): Promise<void> {
     willRestart: serviceInstalled,
     newVersion,
     restarted,
-    note: "配置与状态库迁移会在下次启动时自动完成",
   });
 }
 
@@ -172,20 +171,25 @@ function printReport(options: UpgradeOptions, report: UpgradeReport): void {
   }
 
   const io = options.io;
-  io.stdout(`当前版本：${report.previousVersion}`);
-  io.stdout(`升级命令：${report.command}`);
 
   if (report.dryRun) {
+    io.stdout(`当前版本：${report.previousVersion}`);
+    io.stdout(`升级命令：${report.command}`);
     io.stdout(report.willRestart ? "将会重启已安装的用户服务" : "未安装用户服务，跳过重启");
     return;
   }
 
-  io.stdout(`新版本：${report.newVersion ?? "未知"}`);
-  io.stdout(report.restarted === true ? "已重启用户服务" : "未安装用户服务，跳过重启");
-
-  if (report.note !== undefined) {
-    io.stdout(report.note);
+  for (const line of upgradeResultLines(report)) {
+    io.stdout(line);
   }
+}
+
+/** 升级完成后的输出行：版本变化与服务重启结果。 */
+export function upgradeResultLines(report: UpgradeReport): string[] {
+  return [
+    `版本已更新：v${report.previousVersion} -> v${report.newVersion ?? "未知"}`,
+    report.restarted === true ? "已重启用户服务" : "未安装用户服务，跳过重启",
+  ];
 }
 
 function messageOf(error: unknown): string {
